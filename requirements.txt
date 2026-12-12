@@ -1,0 +1,4 @@
+rapidfuzz>=3.9,<4
+streamlit>=1.55,<2
+Pillow>=10,<13
+openpyxl>=3.1,<4

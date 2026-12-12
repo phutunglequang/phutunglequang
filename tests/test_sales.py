@@ -1,0 +1,220 @@
+import sqlite3
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from inventory import InventoryItem, SQLiteInventoryCache
+from sales import SaleLineRequest, SQLiteSalesRepository
+
+
+class SalesRepositoryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.database_path = Path(self.temporary_directory.name) / "inventory.sqlite3"
+        self.inventory = SQLiteInventoryCache(self.database_path)
+        self.sales = SQLiteSalesRepository(self.database_path)
+        self.inventory.replace_all(
+            [
+                InventoryItem(
+                    sku="SKU-A",
+                    name="Mặt hàng A",
+                    quantity=5,
+                    purchase_price=40,
+                    sale_price=100,
+                ),
+                InventoryItem(
+                    sku="SKU-B",
+                    name="Mặt hàng B",
+                    quantity=1,
+                    purchase_price=25,
+                    sale_price=60,
+                ),
+            ]
+        )
+
+    def tearDown(self) -> None:
+        self.temporary_directory.cleanup()
+
+    def test_completed_sale_deducts_stock_and_records_customer_revenue_and_profit(self) -> None:
+        customer = self.sales.create_customer(
+            "Khách thân thiết",
+            phone="0900000000",
+            loyalty_tier="VIP",
+        )
+
+        sale_id = self.sales.create_sale(
+            [
+                SaleLineRequest("SKU-A", quantity=2, unit_price_vnd=100),
+                SaleLineRequest("SKU-B", quantity=1, unit_price_vnd=60),
+            ],
+            customer_id=customer.customer_id,
+            idempotency_key="sale-request-1",
+        )
+
+        self.assertEqual(self.inventory.get("SKU-A").quantity, 3)
+        self.assertEqual(self.inventory.get("SKU-B").quantity, 0)
+        self.assertEqual(self.sales.list_customers()[0], customer)
+        self.assertEqual(self.sales.monthly_totals(
+            "2000-01-01T00:00:00+00:00", "2100-01-01T00:00:00+00:00"
+        ), (260, 155))
+        sale = self.sales.list_sales()[0]
+        self.assertEqual(sale.sale_id, sale_id)
+        self.assertEqual(sale.customer_name, "Khách thân thiết")
+        self.assertEqual(sale.total_vnd, 260)
+        self.assertEqual(sale.profit_vnd, 155)
+        self.assertEqual(
+            [(line.sku, line.profit_vnd) for line in self.sales.sale_lines(sale_id)],
+            [("SKU-A", 120), ("SKU-B", 35)],
+        )
+
+        with sqlite3.connect(self.database_path) as connection:
+            movements = connection.execute(
+                "SELECT sku, quantity_delta, reference_id FROM stock_movements ORDER BY sku"
+            ).fetchall()
+        self.assertEqual(
+            movements,
+            [("SKU-A", -2, sale_id), ("SKU-B", -1, sale_id)],
+        )
+
+    def test_insufficient_stock_rolls_back_order_and_all_stock_changes(self) -> None:
+        with self.assertRaisesRegex(ValueError, "chỉ còn 1"):
+            self.sales.create_sale(
+                [
+                    SaleLineRequest("SKU-A", quantity=2, unit_price_vnd=100),
+                    SaleLineRequest("SKU-B", quantity=2, unit_price_vnd=60),
+                ],
+                customer_id=None,
+                idempotency_key="sale-request-insufficient",
+            )
+
+        self.assertEqual(self.inventory.get("SKU-A").quantity, 5)
+        self.assertEqual(self.inventory.get("SKU-B").quantity, 1)
+        self.assertEqual(self.sales.list_sales(), [])
+        with sqlite3.connect(self.database_path) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM stock_movements").fetchone()[0],
+                0,
+            )
+
+    def test_new_customer_name_is_saved_with_sale_atomically(self) -> None:
+        sale_id = self.sales.create_sale(
+            [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)],
+            customer_id=None,
+            idempotency_key="sale-new-customer",
+            customer_name="  Khách mới  ",
+        )
+
+        self.assertEqual(self.sales.list_sales()[0].customer_name, "Khách mới")
+        self.assertEqual(
+            [customer.name for customer in self.sales.list_customers()],
+            ["Khách mới"],
+        )
+        self.assertEqual(self.inventory.get("SKU-A").quantity, 4)
+        self.assertTrue(sale_id)
+
+    def test_new_customer_is_not_saved_when_sale_fails(self) -> None:
+        with self.assertRaisesRegex(ValueError, "chỉ còn 1"):
+            self.sales.create_sale(
+                [SaleLineRequest("SKU-B", quantity=2, unit_price_vnd=60)],
+                customer_id=None,
+                idempotency_key="sale-failed-new-customer",
+                customer_name="Khách chưa mua",
+            )
+
+        self.assertEqual(self.sales.list_customers(), [])
+        self.assertEqual(self.sales.list_sales(), [])
+        self.assertEqual(self.inventory.get("SKU-B").quantity, 1)
+
+    def test_sale_rejects_fractional_quantity_and_price(self) -> None:
+        invalid_lines = [
+            SaleLineRequest("SKU-A", quantity=1.5, unit_price_vnd=100),
+            SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100.5),
+        ]
+
+        for index, line in enumerate(invalid_lines):
+            with self.subTest(line=line), self.assertRaises(ValueError):
+                self.sales.create_sale(
+                    [line],
+                    customer_id=None,
+                    idempotency_key=f"sale-invalid-{index}",
+                )
+
+        self.assertEqual(self.inventory.get("SKU-A").quantity, 5)
+        self.assertEqual(self.sales.list_sales(), [])
+
+    def test_idempotency_key_does_not_deduct_stock_twice(self) -> None:
+        lines = [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)]
+        first_id = self.sales.create_sale(lines, None, "sale-request-retry")
+        retry_id = self.sales.create_sale(lines, None, "sale-request-retry")
+
+        self.assertEqual(retry_id, first_id)
+        self.assertEqual(self.inventory.get("SKU-A").quantity, 4)
+        self.assertEqual(len(self.sales.list_sales()), 1)
+
+    def test_daily_revenue_uses_vietnam_local_date(self) -> None:
+        self.sales.create_sale(
+            [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)],
+            customer_id=None,
+            idempotency_key="sale-local-day",
+        )
+        local_now = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh"))
+        start = datetime(local_now.year, local_now.month, 1, tzinfo=local_now.tzinfo)
+        next_month = (
+            datetime(local_now.year + 1, 1, 1, tzinfo=local_now.tzinfo)
+            if local_now.month == 12
+            else datetime(local_now.year, local_now.month + 1, 1, tzinfo=local_now.tzinfo)
+        )
+        revenue_by_day = self.sales.daily_revenue(
+            start.astimezone(timezone.utc).isoformat(timespec="seconds"),
+            next_month.astimezone(timezone.utc).isoformat(timespec="seconds"),
+        )
+
+        self.assertEqual(revenue_by_day[local_now.date().isoformat()], 100)
+
+    def test_payment_methods_are_saved_and_reported_separately(self) -> None:
+        self.sales.create_sale(
+            [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)],
+            customer_id=None,
+            idempotency_key="sale-cash",
+            payment_method="cash",
+        )
+        self.sales.create_sale(
+            [SaleLineRequest("SKU-B", quantity=1, unit_price_vnd=60)],
+            customer_id=None,
+            idempotency_key="sale-transfer",
+            payment_method="bank_transfer",
+        )
+
+        records = self.sales.list_sales()
+        methods = {record.sale_id: record.payment_method for record in records}
+        self.assertEqual(set(methods.values()), {"cash", "bank_transfer"})
+        self.assertEqual(
+            len(self.sales.list_sales(payment_method="cash")),
+            1,
+        )
+        self.assertEqual(
+            len(self.sales.list_sales(payment_method="bank_transfer")),
+            1,
+        )
+        self.assertEqual(
+            self.sales.monthly_totals(
+                "2000-01-01T00:00:00+00:00",
+                "2100-01-01T00:00:00+00:00",
+                "cash",
+            ),
+            (100, 60),
+        )
+        self.assertEqual(
+            self.sales.monthly_totals(
+                "2000-01-01T00:00:00+00:00",
+                "2100-01-01T00:00:00+00:00",
+                "bank_transfer",
+            ),
+            (60, 35),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

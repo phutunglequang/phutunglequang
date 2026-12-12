@@ -1,0 +1,208 @@
+{
+  "schema_version": 1,
+  "model_version": "1.0.0",
+  "description": "Hợp đồng dữ liệu dùng chung cho ứng dụng quản lý kho phụ tùng ô tô. Đây là định nghĩa; không tự chạy migration SQLite hoặc tạo giao diện.",
+  "defaults": {
+    "currency": "VND",
+    "timezone": "Asia/Ho_Chi_Minh",
+    "timestamp_format": "ISO-8601 UTC"
+  },
+  "constants": {
+    "roles": ["employee", "manager", "admin"],
+    "purchase_receipt_statuses": ["draft", "received", "cancelled"],
+    "sale_statuses": ["draft", "completed", "cancelled"],
+    "stock_movement_types": ["receipt", "sale", "return", "adjustment"],
+    "sync_outbox_statuses": ["pending", "exported", "failed"]
+  },
+  "entities": {
+    "users": {
+      "phase_status": "planned",
+      "sqlite_table": "users",
+      "firestore_collection": "users",
+      "primary_key": ["user_id"],
+      "fields": {
+        "user_id": {"type": "string", "label": "ID người dùng", "required": true},
+        "username": {"type": "string", "label": "Tên đăng nhập", "required": true},
+        "password_hash": {"type": "string", "label": "Mật khẩu đã băm", "required": true, "sensitive": true},
+        "role": {"type": "string", "label": "Vai trò", "required": true, "enum_constant": "roles"},
+        "active": {"type": "boolean", "label": "Đang hoạt động", "required": true, "default": true},
+        "created_at": {"type": "string", "label": "Thời điểm tạo", "required": true, "format": "date-time"}
+      },
+      "indexes": [["username"], ["role", "active"]]
+    },
+    "inventory": {
+      "phase_status": "implemented_phase_1_with_planned_fields",
+      "sqlite_table": "inventory",
+      "firestore_collection": "inventory",
+      "primary_key": ["sku"],
+      "fields": {
+        "sku": {"type": "string", "label": "Mã hàng", "required": true, "status": "implemented"},
+        "name": {"type": "string", "label": "Tên phụ tùng", "required": true, "status": "implemented"},
+        "category": {"type": "string", "label": "Danh mục", "required": false, "default": "", "status": "implemented"},
+        "brand": {"type": "string", "label": "Nơi nhập", "required": false, "default": "", "status": "implemented", "description": "Giữ tên cột SQLite legacy brand để tương thích dữ liệu hiện có."},
+        "compatible_vehicle": {"type": "string", "label": "Dòng xe tương thích", "required": false, "default": "", "status": "implemented"},
+        "quantity": {"type": "integer", "label": "Số lượng tồn", "required": true, "minimum": 0, "default": 0, "status": "implemented"},
+        "unit": {"type": "string", "label": "Đơn vị", "required": true, "default": "cái", "status": "implemented"},
+        "location": {"type": "string", "label": "Vị trí lưu kho", "required": false, "default": "", "status": "implemented"},
+        "purchase_price_vnd": {"type": "integer", "label": "Giá nhập (VND)", "required": true, "minimum": 0, "default": 0, "status": "implemented_with_legacy_name"},
+        "sale_price_vnd": {"type": "integer", "label": "Giá bán (VND)", "required": true, "minimum": 0, "default": 0, "status": "implemented_with_legacy_name"},
+        "notes": {"type": "string", "label": "Ghi chú", "required": false, "default": "", "status": "implemented"},
+        "updated_at": {"type": "string", "label": "Thời điểm cập nhật", "required": true, "format": "date-time", "status": "implemented"},
+        "image_path": {"type": "string", "label": "Ảnh sản phẩm", "required": false, "default": "", "status": "implemented_phase_1_local_filesystem", "description": "Tên file ảnh trong thư mục product_images cạnh SQLite; không đồng bộ file ảnh lên Google Sheets."},
+        "revision": {"type": "integer", "label": "Phiên bản dữ liệu", "required": true, "minimum": 1, "default": 1, "status": "planned_phase_3"},
+        "deleted_at": {"type": "string", "label": "Thời điểm xóa mềm", "required": false, "nullable": true, "format": "date-time", "status": "planned_phase_3"}
+      },
+      "indexes": [["sku"], ["name"], ["category"], ["brand"], ["compatible_vehicle"], ["updated_at"]],
+      "search_text_fields": ["sku", "sku", "name", "category", "brand", "compatible_vehicle", "location"],
+      "compatibility": {
+        "python_model": "InventoryItem",
+        "canonical_to_python_fields": {
+          "sku": "sku",
+          "name": "name",
+          "category": "category",
+          "brand": "brand",
+          "compatible_vehicle": "compatible_vehicle",
+          "quantity": "quantity",
+          "unit": "unit",
+          "location": "location",
+          "purchase_price_vnd": "purchase_price",
+          "sale_price_vnd": "sale_price",
+          "notes": "notes",
+          "updated_at": "updated_at",
+          "image_path": "image_path"
+        },
+        "phase_1_price_storage": "Python currently uses float and SQLite REAL; migrate to integer VND only with an explicit data migration.",
+        "google_sheets_export_fields": ["sku", "name", "category", "brand", "compatible_vehicle", "quantity", "unit", "location", "purchase_price", "sale_price", "notes", "updated_at"]
+      }
+    },
+    "customers": {
+      "phase_status": "implemented_phase_1",
+      "sqlite_table": "customers",
+      "firestore_collection": "customers",
+      "primary_key": ["customer_id"],
+      "fields": {
+        "customer_id": {"type": "string", "label": "ID khách hàng", "required": true},
+        "name": {"type": "string", "label": "Tên khách hàng", "required": true},
+        "phone": {"type": "string", "label": "Số điện thoại", "required": false, "nullable": true, "sensitive": true},
+        "notes": {"type": "string", "label": "Ghi chú", "required": false, "default": ""},
+        "loyalty_tier": {"type": "string", "label": "Hạng khách hàng thân thiết", "required": false, "nullable": true},
+        "active": {"type": "boolean", "label": "Đang hoạt động", "required": true, "default": true},
+        "created_at": {"type": "string", "label": "Thời điểm tạo", "required": true, "format": "date-time"}
+      },
+      "indexes": [["phone"], ["name"]]
+    },
+    "purchase_receipts": {
+      "phase_status": "implemented_phase_1_cli_and_streamlit_intake",
+      "sqlite_table": "purchase_receipts",
+      "firestore_collection": "purchase_receipts",
+      "primary_key": ["receipt_id"],
+      "fields": {
+        "receipt_id": {"type": "string", "label": "ID phiếu nhập", "required": true},
+        "supplier": {"type": "string", "label": "Nhà cung cấp", "required": false, "default": ""},
+        "status": {"type": "string", "label": "Trạng thái phiếu", "required": true, "enum_constant": "purchase_receipt_statuses"},
+        "created_by": {"type": "string", "label": "Người tạo", "required": true, "reference": "users.user_id"},
+        "created_at": {"type": "string", "label": "Thời điểm tạo", "required": true, "format": "date-time"},
+        "received_at": {"type": "string", "label": "Thời điểm nhận hàng", "required": false, "nullable": true, "format": "date-time"},
+        "source_document": {"type": "string", "label": "File chứng từ nguồn", "required": false, "default": ""},
+        "source_document_type": {"type": "string", "label": "Loại chứng từ nguồn", "required": false, "default": ""}
+      },
+      "indexes": [["status", "created_at"], ["received_at"]]
+    },
+    "purchase_lines": {
+      "phase_status": "implemented_phase_1_cli_and_streamlit_intake",
+      "sqlite_table": "purchase_lines",
+      "firestore_collection": "purchase_lines",
+      "primary_key": ["receipt_id", "sku"],
+      "fields": {
+        "receipt_id": {"type": "string", "label": "ID phiếu nhập", "required": true, "reference": "purchase_receipts.receipt_id"},
+        "sku": {"type": "string", "label": "Mã hàng", "required": true, "reference": "inventory.sku"},
+        "quantity": {"type": "integer", "label": "Số lượng nhập", "required": true, "minimum": 1},
+        "unit_cost_vnd": {"type": "integer", "label": "Giá nhập mỗi đơn vị (VND)", "required": true, "minimum": 0, "currency": "VND"}
+      },
+      "indexes": [["sku"]]
+    },
+    "sales": {
+      "phase_status": "implemented_phase_1",
+      "sqlite_table": "sales",
+      "firestore_collection": "sales",
+      "primary_key": ["sale_id"],
+      "fields": {
+        "sale_id": {"type": "string", "label": "ID đơn hàng", "required": true},
+        "customer_id": {"type": "string", "label": "ID khách hàng", "required": false, "nullable": true, "reference": "customers.customer_id"},
+        "status": {"type": "string", "label": "Trạng thái đơn", "required": true, "enum_constant": "sale_statuses"},
+        "subtotal_vnd": {"type": "integer", "label": "Tạm tính (VND)", "required": true, "minimum": 0, "currency": "VND"},
+        "discount_vnd": {"type": "integer", "label": "Giảm giá (VND)", "required": true, "minimum": 0, "default": 0, "currency": "VND"},
+        "total_vnd": {"type": "integer", "label": "Tổng tiền (VND)", "required": true, "minimum": 0, "currency": "VND"},
+        "created_by": {"type": "string", "label": "Người tạo đơn", "required": true, "reference": "users.user_id", "status": "phase_1_local_operator_until_authentication"},
+        "created_at": {"type": "string", "label": "Thời điểm tạo", "required": true, "format": "date-time"},
+        "sold_at": {"type": "string", "label": "Thời điểm ghi nhận bán", "required": false, "nullable": true, "format": "date-time"},
+        "idempotency_key": {"type": "string", "label": "Khóa chống gửi lặp", "required": true}
+      },
+      "indexes": [["status", "sold_at"], ["customer_id", "sold_at"], ["idempotency_key"]]
+    },
+    "sale_lines": {
+      "phase_status": "implemented_phase_1",
+      "sqlite_table": "sale_lines",
+      "firestore_collection": "sale_lines",
+      "primary_key": ["sale_id", "sku"],
+      "fields": {
+        "sale_id": {"type": "string", "label": "ID đơn hàng", "required": true, "reference": "sales.sale_id"},
+        "sku": {"type": "string", "label": "Mã hàng", "required": true, "reference": "inventory.sku"},
+        "quantity": {"type": "integer", "label": "Số lượng bán", "required": true, "minimum": 1},
+        "unit_price_vnd": {"type": "integer", "label": "Giá bán mỗi đơn vị (VND)", "required": true, "minimum": 0, "currency": "VND"},
+        "unit_cost_snapshot_vnd": {"type": "integer", "label": "Giá vốn tại thời điểm bán (VND)", "required": true, "minimum": 0, "currency": "VND"},
+        "line_total_vnd": {"type": "integer", "label": "Thành tiền (VND)", "required": true, "minimum": 0, "currency": "VND"}
+      },
+      "indexes": [["sku"]]
+    },
+    "stock_movements": {
+      "phase_status": "implemented_phase_1_cli_streamlit_intake_and_sales",
+      "sqlite_table": "stock_movements",
+      "firestore_collection": "stock_movements",
+      "primary_key": ["movement_id"],
+      "fields": {
+        "movement_id": {"type": "string", "label": "ID biến động kho", "required": true},
+        "sku": {"type": "string", "label": "Mã hàng", "required": true, "reference": "inventory.sku"},
+        "type": {"type": "string", "label": "Loại biến động", "required": true, "enum_constant": "stock_movement_types"},
+        "quantity_delta": {"type": "integer", "label": "Thay đổi số lượng", "required": true},
+        "reference_id": {"type": "string", "label": "ID nghiệp vụ liên quan", "required": true},
+        "created_by": {"type": "string", "label": "Người thực hiện", "required": true, "reference": "users.user_id"},
+        "created_at": {"type": "string", "label": "Thời điểm tạo", "required": true, "format": "date-time"}
+      },
+      "indexes": [["sku", "created_at"], ["reference_id"]]
+    },
+    "audit_log": {
+      "phase_status": "planned",
+      "sqlite_table": "audit_log",
+      "firestore_collection": "audit_log",
+      "primary_key": ["event_id"],
+      "fields": {
+        "event_id": {"type": "string", "label": "ID sự kiện", "required": true},
+        "actor_id": {"type": "string", "label": "ID người thực hiện", "required": true, "reference": "users.user_id"},
+        "action": {"type": "string", "label": "Thao tác", "required": true},
+        "entity_type": {"type": "string", "label": "Loại đối tượng", "required": true},
+        "entity_id": {"type": "string", "label": "ID đối tượng", "required": true},
+        "created_at": {"type": "string", "label": "Thời điểm tạo", "required": true, "format": "date-time"},
+        "metadata": {"type": "object", "label": "Thông tin bổ sung", "required": false, "default": {}}
+      },
+      "indexes": [["entity_type", "entity_id", "created_at"], ["actor_id", "created_at"]]
+    },
+    "sync_outbox": {
+      "phase_status": "planned_phase_3",
+      "sqlite_table": "sync_outbox",
+      "firestore_collection": "sync_outbox",
+      "primary_key": ["event_id"],
+      "fields": {
+        "event_id": {"type": "string", "label": "ID sự kiện đồng bộ", "required": true},
+        "entity_type": {"type": "string", "label": "Loại đối tượng", "required": true},
+        "entity_id": {"type": "string", "label": "ID đối tượng", "required": true},
+        "payload": {"type": "object", "label": "Dữ liệu sự kiện", "required": true},
+        "payload_version": {"type": "integer", "label": "Phiên bản payload", "required": true, "minimum": 1},
+        "status": {"type": "string", "label": "Trạng thái xuất", "required": true, "enum_constant": "sync_outbox_statuses"},
+        "attempts": {"type": "integer", "label": "Số lần thử", "required": true, "minimum": 0, "default": 0},
+        "next_attempt_at": {"type": "string", "label": "Thời điểm thử tiếp theo", "required": false, "nullable": true, "format": "date-time"}
+      },
+      "indexes": [["status", "next_attempt_at"]]
+    }
+  }
+}

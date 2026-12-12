@@ -1,0 +1,94 @@
+HƯỚNG DẪN TẠO FILE NHẬP HÀNG CHO AI AGENT
+=========================================
+
+Mục đích
+--------
+Tạo file dữ liệu để import vào tab "Nhập hàng" của ứng dụng kho phụ tùng.
+Luôn dùng đúng các tiêu đề cột bên dưới. Không tự ý đổi tên, xóa cột bắt buộc,
+thêm cột mới, hoặc tự suy diễn mã hàng khi dữ liệu nguồn không rõ ràng.
+
+Định dạng file
+--------------
+- Chấp nhận CSV UTF-8 (có hoặc không có BOM) và Excel .xlsx.
+- Giới hạn: 10.000 dòng mặt hàng, file tối đa 20 MB.
+- CSV có thể dùng dấu phẩy, chấm phẩy hoặc tab làm dấu phân cách.
+- Mỗi mã hàng chỉ được xuất hiện một lần trong một file.
+- Không có dòng tiêu đề phụ, dòng tổng kết, hoặc dòng ghi chú ở cuối file.
+- Excel: cột "Mã hàng (SKU)" phải được lưu dạng Text để giữ số 0 ở đầu.
+
+Tiêu đề cột chuẩn (dùng đúng thứ tự này)
+-----------------------------------------
+Mã hàng (SKU),Tên phụ tùng,Số lượng nhập,Đơn vị,Giá nhập (VND),Giá bán (VND),Danh mục,Nơi nhập,Dòng xe tương thích,Vị trí lưu kho,Ghi chú
+
+Bảng mô tả cột
+--------------
+1. Mã hàng (SKU) [BẮT BUỘC]
+   Mã định danh duy nhất của mặt hàng. Giữ nguyên ký tự và số 0 ở đầu.
+   Có thể chứa dấu "/"; không để trống. Nếu SKU trong tài liệu nguồn không chắc
+   chắn, hãy đánh dấu để người dùng xác nhận; không tự tạo hoặc sửa SKU.
+
+2. Tên phụ tùng [BẮT BUỘC]
+   Tên mặt hàng. Không để trống.
+
+3. Số lượng nhập [BẮT BUỘC]
+   Số nguyên lớn hơn 0. Đây là số lượng nhập thêm; nếu SKU đã có trong kho,
+   ứng dụng sẽ cộng số lượng này vào tồn hiện tại. Nếu SKU mới, đây là tồn ban đầu.
+   Không ghi tổng tồn sau nhập vào cột này.
+
+4. Đơn vị [TÙY CHỌN]
+   Ví dụ: cái, bộ, chiếc. Nếu để trống, SKU mới mặc định là "cái"; SKU đã có
+   sẽ giữ đơn vị hiện tại.
+
+5. Giá nhập (VND) [TÙY CHỌN]
+   Giá nhập mỗi đơn vị, là số nguyên không âm. Có thể viết 1234000,
+   1 234 000, 1.234.000 hoặc 1,234,000. Nếu để trống, SKU đã có giữ giá nhập
+   hiện tại; SKU mới mặc định 0.
+
+6. Giá bán (VND) [TÙY CHỌN]
+   Giá bán hiện tại, là số nguyên không âm; chấp nhận cách viết phân tách hàng
+   nghìn như cột Giá nhập. Nếu để trống, SKU đã có giữ giá bán hiện tại;
+   SKU mới mặc định 0.
+
+7. Danh mục [TÙY CHỌN]
+   Nhóm sản phẩm. Nếu để trống, SKU đã có giữ danh mục hiện tại; SKU mới để trống.
+
+8. Nơi nhập [TÙY CHỌN]
+   Nhà cung cấp hoặc nơi nhập hàng. Nếu để trống, SKU đã có giữ giá trị hiện tại.
+
+9. Dòng xe tương thích [TÙY CHỌN]
+   Các dòng xe phù hợp. Nếu để trống, SKU đã có giữ giá trị hiện tại.
+
+10. Vị trí lưu kho [TÙY CHỌN]
+    Vị trí sản phẩm trong kho. Nếu để trống, SKU đã có giữ giá trị hiện tại.
+
+11. Ghi chú [TÙY CHỌN]
+    Thông tin bổ sung. Nếu để trống, SKU đã có giữ ghi chú hiện tại.
+
+Quy tắc xử lý của ứng dụng
+--------------------------
+- SKU đã có: cập nhật các thông tin được cung cấp và cộng "Số lượng nhập" vào tồn.
+- SKU mới: tạo mặt hàng mới với tồn ban đầu bằng "Số lượng nhập".
+- Ô trống ở cột tùy chọn giữ giá trị hiện tại nếu SKU đã có; với SKU mới dùng
+  giá trị mặc định trong bảng mô tả.
+- Cột hình ảnh không được hỗ trợ trong file import; có thể bổ sung ảnh sau trên UI.
+- File import chỉ tạo danh sách chờ review. Dữ liệu chỉ được ghi vào kho sau khi
+  người dùng bấm "Xác nhận nhập kho".
+- Nếu mã hàng bị lặp trong file, cột bắt buộc bị thiếu, hoặc số lượng không hợp lệ,
+  ứng dụng sẽ từ chối file; không tự loại bỏ dòng sai rồi tiếp tục.
+- Không import lại SKU đã có trong danh sách chờ của cùng phiên; người dùng cần
+  bỏ dòng đã có khỏi danh sách trước khi import lại.
+
+Ví dụ CSV
+---------
+Mã hàng (SKU),Tên phụ tùng,Số lượng nhập,Đơn vị,Giá nhập (VND),Giá bán (VND),Danh mục,Nơi nhập,Dòng xe tương thích,Vị trí lưu kho,Ghi chú
+PT001,Lọc gió động cơ,12,cái,85000,120000,Lọc,Trung Hiếu,Toyota Vios,Kệ A1,Hàng mẫu
+00027,Chụp bụi lắp,4,bộ,65000,100000,Chụp Bụi Lắp,Trung Hiếu,Ford Ranger,Kệ B2,
+
+Hướng dẫn ngắn cho AI agent
+---------------------------
+Hãy chuyển dữ liệu nguồn thành CSV UTF-8 theo đúng 11 cột và đúng thứ tự trong
+file này. Giữ nguyên SKU, bao gồm số 0 ở đầu; không tự tạo hoặc sửa SKU.
+Mỗi SKU chỉ một dòng. Số lượng nhập phải là số nguyên lớn hơn 0. Giá VND là số
+nguyên không âm. Không bổ sung thông tin không có trong nguồn. Nếu giá trị bắt
+buộc không rõ, dừng lại và liệt kê các dòng cần người dùng xác nhận thay vì đoán.
+Trả lại tên file đã tạo, số dòng, và danh sách các giá trị chưa xác định.

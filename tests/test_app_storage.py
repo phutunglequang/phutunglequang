@@ -1,0 +1,112 @@
+from io import BytesIO
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+from app import (
+    _delete_item,
+    _format_vnd,
+    _parse_vnd,
+    _product_image_path,
+    _save_item,
+    _search_inventory,
+    _store_product_image,
+)
+from inventory import InventoryItem, SQLiteInventoryCache
+
+
+class LocalInventoryStorageTests(unittest.TestCase):
+    def test_vnd_display_uses_space_thousands_separator(self) -> None:
+        self.assertEqual(_format_vnd(65_000), "65 000")
+        self.assertEqual(_format_vnd(1_234_000), "1 234 000")
+
+    def test_vnd_input_accepts_grouped_values_and_rejects_bad_grouping(self) -> None:
+        self.assertEqual(_parse_vnd("1 234 000", "Giá bán"), 1_234_000)
+        self.assertEqual(_parse_vnd("1234.5", "Giá nhập"), 1234.5)
+        with self.assertRaises(ValueError):
+            _parse_vnd("1 23 000", "Giá bán")
+
+    def test_product_image_is_validated_and_stored_under_database_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = SQLiteInventoryCache(Path(directory) / "inventory.sqlite3")
+            buffer = BytesIO()
+            Image.new("RGB", (2, 2), color="red").save(buffer, format="PNG")
+
+            filename = _store_product_image(database, "SKU-1", buffer.getvalue())
+
+            stored_path = _product_image_path(database, filename)
+            self.assertTrue(stored_path.is_file())
+            self.assertEqual(stored_path.parent, Path(directory) / "product_images")
+            item = InventoryItem(sku="SKU-1", name="Phụ tùng", image_path=filename)
+            _save_item(item, True, database)
+            self.assertEqual(database.get("SKU-1").image_path, filename)
+
+            replacement = BytesIO()
+            Image.new("RGB", (2, 2), color="blue").save(replacement, format="PNG")
+            replacement_filename = _store_product_image(
+                database, "SKU-1", replacement.getvalue()
+            )
+            _save_item(
+                InventoryItem(
+                    sku="SKU-1",
+                    name="Phụ tùng",
+                    image_path=replacement_filename,
+                ),
+                False,
+                database,
+            )
+            self.assertFalse(stored_path.exists())
+            replacement_path = _product_image_path(database, replacement_filename)
+            self.assertTrue(replacement_path.is_file())
+
+            _delete_item("SKU-1", database)
+            self.assertFalse(replacement_path.exists())
+            with self.assertRaisesRegex(ValueError, "không phải ảnh hợp lệ"):
+                _store_product_image(database, "SKU-1", b"not an image")
+
+    def test_inventory_list_requires_explicit_all_mode_when_search_is_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = SQLiteInventoryCache(Path(directory) / "inventory.sqlite3")
+            first = InventoryItem(sku="SKU-1", name="Phụ tùng một")
+            second = InventoryItem(sku="SKU-2", name="Phụ tùng hai")
+            database.replace_all([first, second])
+
+            self.assertEqual(_search_inventory(database, "", False), [])
+            self.assertEqual(
+                [item.sku for item, _ in _search_inventory(database, "", True)],
+                ["SKU-1", "SKU-2"],
+            )
+
+    def test_create_update_and_delete_use_only_local_sqlite(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            database = SQLiteInventoryCache(database_path)
+            original = InventoryItem(sku="SKU-1", name="Phụ tùng", quantity=2)
+            updated = InventoryItem(sku="SKU-1", name="Tên cập nhật", quantity=5)
+
+            _save_item(original, True, database)
+            _save_item(updated, False, database)
+
+            reloaded_database = SQLiteInventoryCache(database_path)
+            self.assertEqual(reloaded_database.get("SKU-1"), updated)
+
+            _delete_item("SKU-1", reloaded_database)
+            self.assertIsNone(reloaded_database.get("SKU-1"))
+
+    def test_adding_existing_sku_does_not_overwrite_local_item(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = SQLiteInventoryCache(Path(directory) / "inventory.sqlite3")
+            original = InventoryItem(sku="SKU-1", name="Phụ tùng ban đầu")
+            database.create(original)
+
+            with self.assertRaises(sqlite3.IntegrityError):
+                _save_item(InventoryItem(sku="SKU-1", name="Bị trùng"), True, database)
+
+            self.assertEqual(database.get("SKU-1"), original)
+
+
+if __name__ == "__main__":
+    unittest.main()
