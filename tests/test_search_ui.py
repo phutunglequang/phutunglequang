@@ -10,6 +10,155 @@ from sales import SQLiteSalesRepository
 
 
 class SearchUITests(unittest.TestCase):
+    def test_provisional_invoice_can_save_and_restore_drafts(self) -> None:
+        previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            SQLiteInventoryCache(database_path).create(
+                InventoryItem(
+                    sku="SKU-DRAFT",
+                    name="Mặt hàng tạm lưu",
+                    quantity=5,
+                    sale_price=12_000,
+                )
+            )
+            os.environ["INVENTORY_SQLITE_PATH"] = str(database_path)
+            app_path = Path(__file__).resolve().parents[1] / "app.py"
+            try:
+                app = AppTest.from_file(str(app_path), default_timeout=30).run()
+                next(
+                    element
+                    for element in app.text_input
+                    if element.label == "Tìm mặt hàng"
+                ).set_value("SKU-DRAFT")
+                app.run()
+                next(
+                    element
+                    for element in app.button
+                    if element.key == "add_search_result_SKU-DRAFT"
+                ).click()
+                app.run()
+                next(
+                    element
+                    for element in app.button
+                    if element.key == "save_provisional_sale_draft"
+                ).click()
+                app.run()
+
+                drafts = app.session_state["sale_saved_drafts"]
+                self.assertEqual(len(drafts), 1)
+                draft_id = next(iter(drafts))
+                self.assertEqual(app.session_state["sale_cart_skus"], [])
+
+                next(
+                    element
+                    for element in app.button
+                    if element.key == f"continue_sale_draft_{draft_id}"
+                ).click()
+                app.run()
+                self.assertEqual(app.session_state["sale_cart_skus"], ["SKU-DRAFT"])
+                self.assertEqual(app.session_state["sale_quantity_SKU-DRAFT"], 1)
+                self.assertFalse(app.exception)
+            finally:
+                if previous_database_path is None:
+                    os.environ.pop("INVENTORY_SQLITE_PATH", None)
+                else:
+                    os.environ["INVENTORY_SQLITE_PATH"] = previous_database_path
+
+    def test_search_result_editor_allows_sku_change(self) -> None:
+        previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            SQLiteInventoryCache(database_path).create(
+                InventoryItem(sku="SKU-OLD", name="Phụ tùng đổi mã")
+            )
+            os.environ["INVENTORY_SQLITE_PATH"] = str(database_path)
+            app_path = Path(__file__).resolve().parents[1] / "app.py"
+            try:
+                app = AppTest.from_file(str(app_path), default_timeout=30).run()
+                next(
+                    element
+                    for element in app.text_input
+                    if element.label == "Tìm mặt hàng"
+                ).set_value("SKU-OLD")
+                app.run()
+                next(
+                    element
+                    for element in app.button
+                    if element.label == "Chỉnh sửa"
+                ).click()
+                app.run()
+
+                sku_input = next(
+                    element
+                    for element in app.text_input
+                    if element.label == "Mã hàng (SKU) *"
+                )
+                self.assertFalse(sku_input.disabled)
+                sku_input.set_value("SKU-NEW")
+                app.run()
+                self.assertFalse(app.exception)
+            finally:
+                if previous_database_path is None:
+                    os.environ.pop("INVENTORY_SQLITE_PATH", None)
+                else:
+                    os.environ["INVENTORY_SQLITE_PATH"] = previous_database_path
+
+    def test_search_page_selector_is_available_at_top_and_bottom(self) -> None:
+        previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            SQLiteInventoryCache(database_path).replace_all(
+                [
+                    InventoryItem(
+                        sku=f"PAGINATION-{index:02}",
+                        name=f"Phụ tùng thử {index}",
+                    )
+                    for index in range(26)
+                ]
+            )
+            os.environ["INVENTORY_SQLITE_PATH"] = str(database_path)
+            app_path = Path(__file__).resolve().parents[1] / "app.py"
+            try:
+                app = AppTest.from_file(str(app_path), default_timeout=30).run()
+                next(
+                    element
+                    for element in app.text_input
+                    if element.label == "Tìm mặt hàng"
+                ).set_value("PAGINATION")
+                app.run()
+
+                page_selectors = [
+                    element
+                    for element in app.number_input
+                    if element.label == "Trang kết quả"
+                ]
+                self.assertEqual(len(page_selectors), 2)
+
+                next(
+                    element
+                    for element in page_selectors
+                    if element.key == "results_page_bottom"
+                ).set_value(2)
+                app.run()
+                self.assertEqual(app.session_state["results_page"], 2)
+                self.assertEqual(app.session_state["results_page_bottom"], 2)
+
+                next(
+                    element
+                    for element in app.number_input
+                    if element.key == "results_page"
+                ).set_value(1)
+                app.run()
+                self.assertEqual(app.session_state["results_page"], 1)
+                self.assertEqual(app.session_state["results_page_bottom"], 1)
+                self.assertFalse(app.exception)
+            finally:
+                if previous_database_path is None:
+                    os.environ.pop("INVENTORY_SQLITE_PATH", None)
+                else:
+                    os.environ["INVENTORY_SQLITE_PATH"] = previous_database_path
+
     def test_result_editor_close_button_shares_row_with_save_button(self) -> None:
         previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
         with tempfile.TemporaryDirectory() as directory:

@@ -98,6 +98,106 @@ class SalesRepositoryTests(unittest.TestCase):
                 0,
             )
 
+    def test_edit_sale_updates_lines_payment_customer_and_stock(self) -> None:
+        customer = self.sales.create_customer("Khách chỉnh sửa")
+        sale_id = self.sales.create_sale(
+            [
+                SaleLineRequest("SKU-A", quantity=2, unit_price_vnd=100),
+                SaleLineRequest("SKU-B", quantity=1, unit_price_vnd=60),
+            ],
+            customer_id=None,
+            idempotency_key="sale-edit",
+        )
+        original_sale = self.sales.list_sales()[0]
+        self.inventory.create(
+            InventoryItem(
+                sku="SKU-C",
+                name="Mặt hàng C",
+                quantity=2,
+                purchase_price=30,
+            )
+        )
+
+        self.sales.update_sale(
+            sale_id,
+            [
+                SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=110),
+                SaleLineRequest("SKU-C", quantity=2, unit_price_vnd=90),
+            ],
+            customer_id=customer.customer_id,
+            payment_method="bank_transfer",
+        )
+
+        sale = next(
+            record for record in self.sales.list_sales() if record.sale_id == sale_id
+        )
+        self.assertEqual(self.inventory.get("SKU-A").quantity, 4)
+        self.assertEqual(self.inventory.get("SKU-B").quantity, 1)
+        self.assertEqual(self.inventory.get("SKU-C").quantity, 0)
+        self.assertEqual(sale.customer_name, "Khách chỉnh sửa")
+        self.assertEqual(sale.customer_id, customer.customer_id)
+        self.assertEqual(sale.payment_method, "bank_transfer")
+        self.assertEqual(sale.total_vnd, 290)
+        self.assertEqual(sale.sold_at, original_sale.sold_at)
+        self.assertEqual(
+            [
+                (line.sku, line.quantity, line.unit_cost_snapshot_vnd)
+                for line in self.sales.sale_lines(sale_id)
+            ],
+            [("SKU-A", 1, 40), ("SKU-C", 2, 30)],
+        )
+        self.assertEqual(
+            self.sales.monthly_totals(
+                "2000-01-01T00:00:00+00:00",
+                "2100-01-01T00:00:00+00:00",
+            ),
+            (290, 190),
+        )
+        with sqlite3.connect(self.database_path) as connection:
+            movements = connection.execute(
+                """
+                SELECT sku, quantity_delta, type FROM stock_movements
+                WHERE type = 'sale_edit' ORDER BY sku
+                """
+            ).fetchall()
+        self.assertEqual(
+            movements,
+                [
+                    ("SKU-A", 1, "sale_edit"),
+                    ("SKU-B", 1, "sale_edit"),
+                    ("SKU-C", -2, "sale_edit"),
+                ],
+        )
+
+    def test_sale_edit_insufficient_stock_rolls_back_everything(self) -> None:
+        sale_id = self.sales.create_sale(
+            [SaleLineRequest("SKU-A", quantity=2, unit_price_vnd=100)],
+            customer_id=None,
+            idempotency_key="sale-edit-insufficient",
+        )
+        original_sale = self.sales.list_sales()[0]
+        original_lines = self.sales.sale_lines(sale_id)
+
+        with self.assertRaisesRegex(ValueError, "chỉ còn 5"):
+            self.sales.update_sale(
+                sale_id,
+                [SaleLineRequest("SKU-A", quantity=6, unit_price_vnd=120)],
+                customer_id=None,
+                payment_method="cash",
+            )
+
+        self.assertEqual(self.inventory.get("SKU-A").quantity, 3)
+        self.assertEqual(self.sales.sale_lines(sale_id), original_lines)
+        updated_sale = self.sales.list_sales()[0]
+        self.assertEqual(updated_sale, original_sale)
+        with sqlite3.connect(self.database_path) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM stock_movements WHERE type = 'sale_edit'"
+                ).fetchone()[0],
+                0,
+            )
+
     def test_new_customer_name_is_saved_with_sale_atomically(self) -> None:
         sale_id = self.sales.create_sale(
             [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)],
@@ -213,6 +313,44 @@ class SalesRepositoryTests(unittest.TestCase):
                 "bank_transfer",
             ),
             (60, 35),
+        )
+
+    def test_unpaid_sales_are_filtered_and_marked_paid(self) -> None:
+        unpaid_id = self.sales.create_sale(
+            [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)],
+            customer_id=None,
+            idempotency_key="sale-unpaid",
+            payment_status="unpaid",
+        )
+        paid_id = self.sales.create_sale(
+            [SaleLineRequest("SKU-B", quantity=1, unit_price_vnd=60)],
+            customer_id=None,
+            idempotency_key="sale-paid",
+            payment_status="paid",
+        )
+
+        unpaid = next(
+            sale for sale in self.sales.list_sales(payment_status="unpaid")
+        )
+        self.assertEqual(unpaid.sale_id, unpaid_id)
+        self.assertEqual(unpaid.payment_status, "unpaid")
+        self.assertEqual(
+            [sale.sale_id for sale in self.sales.list_sales(payment_status="paid")],
+            [paid_id],
+        )
+        self.assertEqual(
+            self.sales.monthly_totals(
+                "2000-01-01T00:00:00+00:00",
+                "2100-01-01T00:00:00+00:00",
+            ),
+            (60, 35),
+        )
+
+        self.sales.mark_sale_paid(unpaid_id)
+        paid_records = self.sales.list_sales(payment_status="paid")
+        self.assertEqual(
+            {sale.sale_id for sale in paid_records},
+            {paid_id, unpaid_id},
         )
 
 

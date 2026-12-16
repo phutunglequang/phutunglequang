@@ -136,6 +136,7 @@ class SQLiteInventoryCache:
         connection = sqlite3.connect(self.path, timeout=10)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout = 10000")
+        connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
     def count(self) -> int:
@@ -194,6 +195,75 @@ class SQLiteInventoryCache:
                 f"ON CONFLICT(sku) DO UPDATE SET {updates}",
                 tuple(values.values()),
             )
+
+    def rename_sku(self, old_sku: str, item: InventoryItem) -> None:
+        old_sku = old_sku.strip()
+        new_sku = item.sku.strip()
+        if not old_sku or not new_sku:
+            raise ValueError("Mã hàng không được để trống.")
+        if old_sku == new_sku:
+            self.upsert(item)
+            return
+        if self.get(new_sku) is not None:
+            raise ValueError(f"Mã hàng {new_sku} đã tồn tại.")
+
+        values = asdict(item)
+        with self._connect() as connection:
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                connection.execute("PRAGMA defer_foreign_keys = ON")
+                if connection.execute(
+                    "SELECT 1 FROM inventory WHERE sku = ?",
+                    (old_sku,),
+                ).fetchone() is None:
+                    raise ValueError(f"Không tìm thấy mã hàng {old_sku}.")
+
+                connection.execute(
+                    """
+                    UPDATE inventory
+                    SET sku = ?, name = ?, category = ?, brand = ?,
+                        compatible_vehicle = ?, quantity = ?, unit = ?,
+                        location = ?, purchase_price = ?, sale_price = ?,
+                        notes = ?, updated_at = ?, image_path = ?
+                    WHERE sku = ?
+                    """,
+                    (
+                        new_sku,
+                        values["name"],
+                        values["category"],
+                        values["brand"],
+                        values["compatible_vehicle"],
+                        values["quantity"],
+                        values["unit"],
+                        values["location"],
+                        values["purchase_price"],
+                        values["sale_price"],
+                        values["notes"],
+                        values["updated_at"],
+                        values["image_path"],
+                        old_sku,
+                    ),
+                )
+
+                table_names = {
+                    row["name"]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    ).fetchall()
+                }
+                for table_name in ("sale_lines", "purchase_lines", "stock_movements"):
+                    if table_name in table_names:
+                        connection.execute(
+                            f"UPDATE {table_name} SET sku = ? WHERE sku = ?",
+                            (new_sku, old_sku),
+                        )
+                connection.commit()
+            except sqlite3.IntegrityError:
+                connection.rollback()
+                raise
+            finally:
+                if connection.in_transaction:
+                    connection.rollback()
 
     def delete(self, sku: str) -> None:
         with self._connect() as connection:

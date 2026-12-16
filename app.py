@@ -27,7 +27,7 @@ from intake import (
     build_csv_template,
     parse_intake_upload,
 )
-from sales import SaleLineRequest, SQLiteSalesRepository
+from sales import SaleLineRecord, SaleLineRequest, SaleRecord, SQLiteSalesRepository
 
 _MAX_PRODUCT_IMAGE_BYTES = 10 * 1024 * 1024
 _MAX_PRODUCT_IMAGE_PIXELS = 30_000_000
@@ -249,6 +249,16 @@ def _submit_sale(sales: SQLiteSalesRepository) -> None:
     payment_method = str(
         st.session_state.get("sale_payment_method", "cash")
     )
+    payment_status_key = (
+        "provisional_sale_payment_unpaid"
+        if st.session_state.get("main_tabs") == "Tìm hàng"
+        else "sale_payment_unpaid"
+    )
+    payment_status = (
+        "unpaid"
+        if st.session_state.get(payment_status_key, False)
+        else "paid"
+    )
     try:
         existing_customer_ids = {
             customer.customer_id for customer in sales.list_customers()
@@ -285,15 +295,23 @@ def _submit_sale(sales: SQLiteSalesRepository) -> None:
             ),
             customer_name=customer_name,
             payment_method=payment_method,
+            payment_status=payment_status,
         )
     except (ValueError, sqlite3.Error) as exc:
         st.session_state["sale_error"] = str(exc)
         return
 
     st.session_state["sale_success"] = sale_id
+    active_draft_id = st.session_state.pop("active_sale_draft_id", None)
+    if active_draft_id:
+        drafts = dict(st.session_state.get("sale_saved_drafts", {}))
+        drafts.pop(str(active_draft_id), None)
+        st.session_state["sale_saved_drafts"] = drafts
     st.session_state["sale_cart_skus"] = []
     st.session_state["sale_customer_selection"] = ""
     st.session_state["sale_payment_method"] = "cash"
+    st.session_state["sale_payment_unpaid"] = False
+    st.session_state["provisional_sale_payment_unpaid"] = False
     for sku in selected_skus:
         st.session_state.pop(f"sale_quantity_{sku}", None)
         st.session_state.pop(f"sale_price_{sku}", None)
@@ -324,6 +342,93 @@ def _sale_cart_validity(inventory: SQLiteInventoryCache) -> tuple[bool, bool]:
     return prices_valid, stock_valid
 
 
+def _clear_active_sale_cart() -> None:
+    skus = list(st.session_state.get("sale_cart_skus", []))
+    st.session_state["sale_cart_skus"] = []
+    st.session_state["sale_customer_selection"] = ""
+    st.session_state["sale_payment_method"] = "cash"
+    st.session_state["sale_payment_unpaid"] = False
+    st.session_state["provisional_sale_payment_unpaid"] = False
+    for sku in skus:
+        st.session_state.pop(f"sale_quantity_{sku}", None)
+        st.session_state.pop(f"sale_price_{sku}", None)
+
+
+def _save_sale_draft() -> None:
+    skus = list(st.session_state.get("sale_cart_skus", []))
+    if not skus:
+        st.session_state["sale_draft_notice"] = "Chưa có mặt hàng để tạm lưu."
+        return
+
+    draft_id = str(
+        st.session_state.get("active_sale_draft_id")
+        or uuid.uuid4()
+    )
+    drafts = dict(st.session_state.get("sale_saved_drafts", {}))
+    drafts[draft_id] = {
+        "name": str(
+            st.session_state.get("sale_customer_selection", "")
+            or "Khách lẻ"
+        ).strip(),
+        "skus": skus,
+        "quantities": {
+            sku: int(st.session_state.get(f"sale_quantity_{sku}", 1))
+            for sku in skus
+        },
+        "prices": {
+            sku: str(st.session_state.get(f"sale_price_{sku}", ""))
+            for sku in skus
+        },
+        "payment_method": str(
+            st.session_state.get("sale_payment_method", "cash")
+        ),
+        "payment_unpaid": bool(
+            st.session_state.get("provisional_sale_payment_unpaid", False)
+        ),
+        "created_at": datetime.now().isoformat(timespec="minutes"),
+    }
+    st.session_state["sale_saved_drafts"] = drafts
+    st.session_state["active_sale_draft_id"] = draft_id
+    st.session_state["sale_draft_notice"] = "Đã tạm lưu đơn hàng."
+    _clear_active_sale_cart()
+    st.rerun()
+
+
+def _load_sale_draft(draft_id: str) -> None:
+    drafts = dict(st.session_state.get("sale_saved_drafts", {}))
+    draft = drafts.get(draft_id)
+    if draft is None:
+        return
+    _clear_active_sale_cart()
+    st.session_state["active_sale_draft_id"] = draft_id
+    st.session_state["sale_cart_skus"] = list(draft["skus"])
+    st.session_state["sale_customer_selection"] = (
+        "" if draft["name"] == "Khách lẻ" else draft["name"]
+    )
+    st.session_state["sale_payment_method"] = draft["payment_method"]
+    st.session_state["provisional_sale_payment_unpaid"] = bool(
+        draft["payment_unpaid"]
+    )
+    for sku in draft["skus"]:
+        st.session_state[f"sale_quantity_{sku}"] = int(
+            draft["quantities"].get(sku, 1)
+        )
+        st.session_state[f"sale_price_{sku}"] = str(
+            draft["prices"].get(sku, "")
+        )
+    st.session_state["sale_draft_notice"] = "Đã mở lại đơn tạm lưu."
+    st.rerun()
+
+
+def _delete_sale_draft(draft_id: str) -> None:
+    drafts = dict(st.session_state.get("sale_saved_drafts", {}))
+    drafts.pop(draft_id, None)
+    st.session_state["sale_saved_drafts"] = drafts
+    if st.session_state.get("active_sale_draft_id") == draft_id:
+        st.session_state.pop("active_sale_draft_id", None)
+    st.session_state["sale_draft_notice"] = "Đã xóa đơn tạm lưu."
+
+
 def _render_provisional_invoice(
     inventory: SQLiteInventoryCache,
     sales: SQLiteSalesRepository,
@@ -333,6 +438,37 @@ def _render_provisional_invoice(
             st.error(error)
         if sale_id := st.session_state.pop("sale_success", None):
             st.success(f"Đã chốt đơn {sale_id[:8]}, trừ kho và cập nhật doanh thu.")
+
+    if notice := st.session_state.pop("sale_draft_notice", None):
+        st.toast(notice, duration=4)
+
+    saved_drafts = dict(st.session_state.get("sale_saved_drafts", {}))
+    if saved_drafts:
+        st.markdown("**Đơn hàng tạm lưu**")
+        for draft_id, draft in reversed(list(saved_drafts.items())):
+            draft_label = (
+                f"{draft['name']} · {len(draft['skus'])} mã hàng · "
+                f"{draft['created_at']}"
+            )
+            with st.container(border=True):
+                st.write(draft_label)
+                continue_column, delete_column = st.columns([1, 1])
+                with continue_column:
+                    st.button(
+                        "Tiếp tục",
+                        key=f"continue_sale_draft_{draft_id}",
+                        on_click=_load_sale_draft,
+                        args=(draft_id,),
+                        width="stretch",
+                    )
+                with delete_column:
+                    st.button(
+                        "Xóa",
+                        key=f"delete_sale_draft_{draft_id}",
+                        on_click=_delete_sale_draft,
+                        args=(draft_id,),
+                        width="stretch",
+                    )
 
     cart_skus = list(st.session_state.get("sale_cart_skus", []))
     if not cart_skus:
@@ -594,8 +730,8 @@ def _render_provisional_invoice(
                         )
 
         prices_valid, stock_valid = _sale_cart_validity(inventory)
-        total_column, payment_column, submit_column = st.columns(
-            [2, 2, 1],
+        total_column, payment_column, draft_column, submit_column = st.columns(
+            [2, 2, 1, 1],
             vertical_alignment="center",
         )
         with total_column:
@@ -608,6 +744,17 @@ def _render_provisional_invoice(
                     "Tiền mặt" if value == "cash" else "Chuyển khoản"
                 ),
                 key="sale_payment_method",
+            )
+            st.checkbox(
+                "Khách chưa thanh toán",
+                key="provisional_sale_payment_unpaid",
+            )
+        with draft_column:
+            st.button(
+                "Tạm lưu đơn hàng",
+                key="save_provisional_sale_draft",
+                on_click=_save_sale_draft,
+                width="stretch",
             )
         with submit_column:
             st.button(
@@ -658,6 +805,10 @@ def _render_sale_entry(
             st.error(error)
         if sale_id := st.session_state.pop("sale_success", None):
             st.success(f"Đã tạo đơn {sale_id[:8]} và cập nhật tồn kho.")
+    st.checkbox(
+        "Khách chưa thanh toán",
+        key="sale_payment_unpaid",
+    )
     st.button(
         "Tạo đơn và trừ kho",
         type="primary",
@@ -668,7 +819,270 @@ def _render_sale_entry(
     )
 
 
-def _render_sales_history(sales: SQLiteSalesRepository, show_profit: bool) -> None:
+def _clear_sale_edit_state(sale_id: str) -> None:
+    line_skus = [
+        *st.session_state.get(f"sale_edit_skus_{sale_id}", []),
+        *st.session_state.get(f"sale_edit_added_skus_{sale_id}", []),
+    ]
+    for sku in line_skus:
+        for field in ("quantity", "price", "remove"):
+            st.session_state.pop(f"sale_edit_{field}_{sale_id}_{sku}", None)
+    for field in (
+        "skus",
+        "added_skus",
+        "customer",
+        "payment_method",
+        "payment_status",
+        "error",
+    ):
+        st.session_state.pop(f"sale_edit_{field}_{sale_id}", None)
+    if st.session_state.get("active_sale_edit_id") == sale_id:
+        st.session_state.pop("active_sale_edit_id", None)
+
+
+def _start_sale_edit(
+    sale: SaleRecord,
+    sales: SQLiteSalesRepository,
+) -> None:
+    active_sale_id = st.session_state.get("active_sale_edit_id")
+    if active_sale_id:
+        _clear_sale_edit_state(str(active_sale_id))
+    _clear_sale_edit_state(sale.sale_id)
+
+    lines = sales.sale_lines(sale.sale_id)
+    st.session_state["active_sale_edit_id"] = sale.sale_id
+    st.session_state[f"sale_edit_skus_{sale.sale_id}"] = [
+        line.sku for line in lines
+    ]
+    st.session_state[f"sale_edit_added_skus_{sale.sale_id}"] = []
+    st.session_state[f"sale_edit_customer_{sale.sale_id}"] = sale.customer_id or ""
+    st.session_state[f"sale_edit_payment_method_{sale.sale_id}"] = sale.payment_method
+    st.session_state[f"sale_edit_payment_status_{sale.sale_id}"] = sale.payment_status
+    for line in lines:
+        st.session_state[f"sale_edit_quantity_{sale.sale_id}_{line.sku}"] = line.quantity
+        st.session_state[f"sale_edit_price_{sale.sale_id}_{line.sku}"] = _format_vnd(
+            line.unit_price_vnd
+        )
+        st.session_state[f"sale_edit_remove_{sale.sale_id}_{line.sku}"] = False
+
+
+def _cancel_sale_edit(sale_id: str) -> None:
+    _clear_sale_edit_state(sale_id)
+
+
+def _mark_sale_paid(sales: SQLiteSalesRepository, sale_id: str) -> None:
+    try:
+        sales.mark_sale_paid(sale_id)
+    except (ValueError, sqlite3.Error) as exc:
+        st.session_state[f"sale_paid_error_{sale_id}"] = str(exc)
+        return
+    st.session_state["sale_paid_success"] = f"Đơn {sale_id[:8]} đã được đánh dấu thanh toán."
+
+
+def _save_sale_edit(
+    sale: SaleRecord,
+    sales: SQLiteSalesRepository,
+    inventory: SQLiteInventoryCache,
+) -> None:
+    sale_id = sale.sale_id
+    try:
+        lines: list[SaleLineRequest] = []
+        for sku in st.session_state.get(f"sale_edit_skus_{sale_id}", []):
+            if st.session_state.get(f"sale_edit_remove_{sale_id}_{sku}", False):
+                continue
+            quantity = int(
+                st.session_state[f"sale_edit_quantity_{sale_id}_{sku}"]
+            )
+            price = _parse_vnd(
+                str(st.session_state.get(f"sale_edit_price_{sale_id}_{sku}", "")),
+                f"Giá bán của {sku}",
+            )
+            if not price.is_integer():
+                raise ValueError(f"Giá bán của {sku} phải là số nguyên VND.")
+            lines.append(
+                SaleLineRequest(
+                    sku=sku,
+                    quantity=quantity,
+                    unit_price_vnd=int(price),
+                )
+            )
+
+        for sku in st.session_state.get(f"sale_edit_added_skus_{sale_id}", []):
+            quantity = int(
+                st.session_state[f"sale_edit_quantity_{sale_id}_{sku}"]
+            )
+            price = _parse_vnd(
+                str(st.session_state.get(f"sale_edit_price_{sale_id}_{sku}", "")),
+                f"Giá bán của {sku}",
+            )
+            if not price.is_integer():
+                raise ValueError(f"Giá bán của {sku} phải là số nguyên VND.")
+            lines.append(
+                SaleLineRequest(
+                    sku=sku,
+                    quantity=quantity,
+                    unit_price_vnd=int(price),
+                )
+            )
+
+        customer_selection = str(
+            st.session_state.get(f"sale_edit_customer_{sale_id}", "") or ""
+        ).strip()
+        customer_ids = {
+            customer.customer_id
+            for customer in sales.list_customers(active_only=False)
+        }
+        customer_id = customer_selection if customer_selection in customer_ids else None
+        customer_name = customer_selection if customer_selection and not customer_id else None
+        sales.update_sale(
+            sale_id,
+            lines,
+            customer_id=customer_id,
+            customer_name=customer_name,
+            payment_method=str(
+                st.session_state[f"sale_edit_payment_method_{sale_id}"]
+            ),
+            payment_status=str(
+                st.session_state[f"sale_edit_payment_status_{sale_id}"]
+            ),
+        )
+    except (ValueError, sqlite3.Error) as exc:
+        st.session_state[f"sale_edit_error_{sale_id}"] = str(exc)
+        return
+
+    st.session_state["sale_edit_success"] = f"Đã cập nhật đơn {sale_id[:8]}."
+    _clear_sale_edit_state(sale_id)
+
+
+def _render_sale_editor(
+    sale: SaleRecord,
+    sales: SQLiteSalesRepository,
+    inventory: SQLiteInventoryCache,
+) -> None:
+    sale_id = sale.sale_id
+    lines = sales.sale_lines(sale_id)
+    original_skus = {line.sku for line in lines}
+    inventory_items = inventory.list_items()
+    item_by_sku = {item.sku: item for item in inventory_items}
+
+    st.markdown("**Chỉnh sửa chi tiết đơn hàng**")
+    for line in lines:
+        item = item_by_sku.get(line.sku)
+        name = item.name if item else line.name
+        st.markdown(f"**{name}** · {line.sku}")
+        quantity_column, price_column, remove_column = st.columns([1, 2, 1])
+        quantity_key = f"sale_edit_quantity_{sale_id}_{line.sku}"
+        price_key = f"sale_edit_price_{sale_id}_{line.sku}"
+        remove_key = f"sale_edit_remove_{sale_id}_{line.sku}"
+        with quantity_column:
+            st.number_input(
+                "Số lượng",
+                min_value=1,
+                step=1,
+                key=quantity_key,
+            )
+        with price_column:
+            st.text_input("Đơn giá (VND)", key=price_key)
+        with remove_column:
+            st.checkbox("Xóa dòng", key=remove_key)
+
+    added_skus_key = f"sale_edit_added_skus_{sale_id}"
+    available_items = [
+        item for item in inventory_items if item.sku not in original_skus
+    ]
+    with st.container():
+        st.multiselect(
+            "Thêm mặt hàng vào đơn",
+            options=[item.sku for item in available_items],
+            format_func=lambda sku: f"{item_by_sku[sku].name} · {sku}",
+            key=added_skus_key,
+        )
+    for sku in st.session_state.get(added_skus_key, []):
+        item = item_by_sku[sku]
+        quantity_key = f"sale_edit_quantity_{sale_id}_{sku}"
+        price_key = f"sale_edit_price_{sale_id}_{sku}"
+        st.session_state.setdefault(quantity_key, 1)
+        st.session_state.setdefault(price_key, _format_vnd(item.sale_price))
+        st.markdown(f"**{item.name}** · {sku}")
+        quantity_column, price_column = st.columns([1, 2])
+        with quantity_column:
+            st.number_input(
+                "Số lượng",
+                min_value=1,
+                step=1,
+                key=quantity_key,
+            )
+        with price_column:
+            st.text_input("Đơn giá (VND)", key=price_key)
+
+    customers = sales.list_customers(active_only=False)
+    customer_by_id = {customer.customer_id: customer for customer in customers}
+    customer_key = f"sale_edit_customer_{sale_id}"
+    payment_key = f"sale_edit_payment_method_{sale_id}"
+    payment_status_key = f"sale_edit_payment_status_{sale_id}"
+    customer_column, payment_column, payment_status_column = st.columns(3)
+    with customer_column:
+        st.selectbox(
+            "Khách hàng",
+            options=[""] + list(customer_by_id),
+            format_func=lambda customer_id: (
+                "Khách lẻ"
+                if not customer_id
+                else customer_by_id[customer_id].name
+                if customer_id in customer_by_id
+                else customer_id
+            ),
+            key=customer_key,
+            accept_new_options=True,
+        )
+    with payment_column:
+        st.selectbox(
+            "Hình thức thanh toán",
+            options=["cash", "bank_transfer"],
+            format_func=lambda value: (
+                "Tiền mặt" if value == "cash" else "Chuyển khoản"
+            ),
+            key=payment_key,
+        )
+    with payment_status_column:
+        st.selectbox(
+            "Trạng thái thanh toán",
+            options=["paid", "unpaid"],
+            format_func=lambda value: (
+                "Đã thanh toán" if value == "paid" else "Chưa thanh toán"
+            ),
+            key=payment_status_key,
+        )
+
+    if error := st.session_state.get(f"sale_edit_error_{sale_id}"):
+        st.error(error)
+    save_column, cancel_column = st.columns(2)
+    with save_column:
+        st.button(
+            "Lưu thay đổi",
+            type="primary",
+            key=f"save_sale_edit_{sale_id}",
+            on_click=_save_sale_edit,
+            args=(sale, sales, inventory),
+        )
+    with cancel_column:
+        st.button(
+            "Hủy chỉnh sửa",
+            key=f"cancel_sale_edit_{sale_id}",
+            on_click=_cancel_sale_edit,
+            args=(sale_id,),
+        )
+
+
+def _render_sales_history(
+    sales: SQLiteSalesRepository,
+    inventory: SQLiteInventoryCache,
+    show_profit: bool,
+) -> None:
+    if success := st.session_state.pop("sale_edit_success", None):
+        st.success(success)
+    if success := st.session_state.pop("sale_paid_success", None):
+        st.success(success)
     payment_filter = st.selectbox(
         "Lọc hình thức thanh toán",
         ["all", "cash", "bank_transfer"],
@@ -679,7 +1093,20 @@ def _render_sales_history(sales: SQLiteSalesRepository, show_profit: bool) -> No
         }[value],
         key="history_payment_filter",
     )
-    records = sales.list_sales(payment_method=payment_filter)
+    payment_status_filter = st.selectbox(
+        "Lọc trạng thái thanh toán",
+        ["all", "paid", "unpaid"],
+        format_func=lambda value: {
+            "all": "Tất cả",
+            "paid": "Đã thanh toán",
+            "unpaid": "Chưa thanh toán",
+        }[value],
+        key="history_payment_status_filter",
+    )
+    records = sales.list_sales(
+        payment_method=payment_filter,
+        payment_status=payment_status_filter,
+    )
     if not records:
         st.info("Chưa có đơn hàng nào được ghi nhận.")
         return
@@ -694,6 +1121,11 @@ def _render_sales_history(sales: SQLiteSalesRepository, show_profit: bool) -> No
                 if sale.payment_method == "cash"
                 else "Chuyển khoản"
             ),
+            "Trạng thái": (
+                "Đã thanh toán"
+                if sale.payment_status == "paid"
+                else "Chưa thanh toán"
+            ),
             "Số dòng hàng": sale.line_count,
             "Doanh thu": f"{_format_vnd(sale.total_vnd)} đ",
         }
@@ -704,20 +1136,47 @@ def _render_sales_history(sales: SQLiteSalesRepository, show_profit: bool) -> No
 
     for sale in records:
         time_label = _format_local_timestamp(sale.sold_at)
+        is_editing = st.session_state.get("active_sale_edit_id") == sale.sale_id
         with st.expander(
             f"{time_label} · {sale.sale_id[:8]} · {sale.customer_name} · "
-            f"{_format_vnd(sale.total_vnd)} đ"
+            f"{_format_vnd(sale.total_vnd)} đ",
+            expanded=is_editing,
         ):
-            for line in sales.sale_lines(sale.sale_id):
-                st.write(
-                    f"{line.name} · {line.sku} — {line.quantity} × "
-                    f"{_format_vnd(line.unit_price_vnd)} đ = "
-                    f"{_format_vnd(line.line_total_vnd)} đ"
-                )
+            if is_editing:
+                _render_sale_editor(sale, sales, inventory)
+            else:
+                for line in sales.sale_lines(sale.sale_id):
+                    st.write(
+                        f"{line.name} · {line.sku} — {line.quantity} × "
+                        f"{_format_vnd(line.unit_price_vnd)} đ = "
+                        f"{_format_vnd(line.line_total_vnd)} đ"
+                    )
+                    if show_profit:
+                        st.caption(
+                            f"Lợi nhuận dòng hàng: {_format_vnd(line.profit_vnd)} đ"
+                        )
                 if show_profit:
-                    st.caption(f"Lợi nhuận dòng hàng: {_format_vnd(line.profit_vnd)} đ")
-            if show_profit:
-                st.write(f"**Lợi nhuận đơn:** {_format_vnd(sale.profit_vnd)} đ")
+                    st.write(f"**Lợi nhuận đơn:** {_format_vnd(sale.profit_vnd)} đ")
+                status_column, edit_column = st.columns(2)
+                with status_column:
+                    if sale.payment_status == "unpaid":
+                        st.warning("Chưa thanh toán")
+                        st.button(
+                            "Xác nhận đã thanh toán",
+                            type="primary",
+                            key=f"mark_sale_paid_{sale.sale_id}",
+                            on_click=_mark_sale_paid,
+                            args=(sales, sale.sale_id),
+                        )
+                    else:
+                        st.success("Đã thanh toán")
+                with edit_column:
+                    st.button(
+                        "Chỉnh sửa đơn",
+                        key=f"edit_sale_{sale.sale_id}",
+                        on_click=_start_sale_edit,
+                        args=(sale, sales),
+                    )
 
 
 def _render_customer_management(sales: SQLiteSalesRepository) -> None:
@@ -767,11 +1226,15 @@ def _save_item(
     item: InventoryItem,
     is_new: bool,
     database: SQLiteInventoryCache,
+    previous_sku: str | None = None,
 ) -> None:
-    previous_item = database.get(item.sku)
+    old_sku = previous_sku.strip() if previous_sku else item.sku
+    previous_item = database.get(old_sku)
     try:
         if is_new:
             database.create(item)
+        elif previous_sku and previous_sku.strip() != item.sku:
+            database.rename_sku(previous_sku.strip(), item)
         else:
             database.upsert(item)
     except sqlite3.Error:
@@ -810,6 +1273,10 @@ def _select_result_panel(sku: str, mode: str) -> None:
         st.session_state["active_result_panel"] = selection
 
 
+def _sync_results_page(source_key: str, target_key: str) -> None:
+    st.session_state[target_key] = st.session_state[source_key]
+
+
 def _show_database_error(exc: Exception) -> None:
     st.error(f"Thao tác với SQLite chưa hoàn tất: {exc}")
 
@@ -825,6 +1292,7 @@ def _show_item_editor(
         item,
         key=key,
         database=database,
+        allow_sku_edit=True,
         secondary_submit_label="Đóng biểu mẫu" if close_button else None,
     )
     close_key = f"cancelled_item_form_{key}"
@@ -836,9 +1304,16 @@ def _show_item_editor(
     if submitted_key in st.session_state:
         updated_item = st.session_state.pop(submitted_key)
         try:
-            _save_item(updated_item, False, database)
+            _save_item(
+                updated_item,
+                False,
+                database,
+                previous_sku=item.sku,
+            )
             st.success(f"Đã cập nhật {updated_item.sku}.")
             st.rerun()
+        except ValueError as exc:
+            st.error(str(exc))
         except sqlite3.Error as exc:
             _show_database_error(exc)
 
@@ -893,6 +1368,7 @@ def _item_form(
     key: str = "new",
     database: SQLiteInventoryCache | None = None,
     *,
+    allow_sku_edit: bool = False,
     quantity_label: str = "Số lượng",
     submit_label: str | None = None,
     secondary_submit_label: str | None = None,
@@ -900,7 +1376,11 @@ def _item_form(
 ) -> InventoryItem:
     values = item or InventoryItem(sku="", name="")
     with st.form(f"item_form_{key}"):
-        sku = st.text_input("Mã hàng (SKU) *", value=values.sku, disabled=item is not None)
+        sku = st.text_input(
+            "Mã hàng (SKU) *",
+            value=values.sku,
+            disabled=item is not None and not allow_sku_edit,
+        )
         name = st.text_input("Tên phụ tùng *", value=values.name)
         col1, col2 = st.columns(2)
         with col1:
@@ -936,11 +1416,22 @@ def _item_form(
         if secondary_submit_label:
             primary_action, secondary_action = st.columns(2)
             with primary_action:
-                submitted = st.form_submit_button(primary_label, type="primary")
+                submitted = st.form_submit_button(
+                    primary_label,
+                    type="primary",
+                    key=f"submit_{key}",
+                )
             with secondary_action:
-                secondary_submitted = st.form_submit_button(secondary_submit_label)
+                secondary_submitted = st.form_submit_button(
+                    secondary_submit_label,
+                    key=f"cancel_{key}",
+                )
         else:
-            submitted = st.form_submit_button(primary_label, type="primary")
+            submitted = st.form_submit_button(
+                primary_label,
+                type="primary",
+                key=f"submit_{key}",
+            )
             secondary_submitted = False
 
     if secondary_submitted:
@@ -1536,7 +2027,7 @@ def main() -> None:
     with tab_sale:
         _render_sale_entry(database, sales_repository)
     with tab_history:
-        _render_sales_history(sales_repository, show_profit)
+        _render_sales_history(sales_repository, database, show_profit)
     with tab_customers:
         _render_customer_management(sales_repository)
     with tab_search:
@@ -1590,11 +2081,13 @@ def main() -> None:
             if st.session_state.get("results_filter") != results_filter:
                 st.session_state["results_filter"] = results_filter
                 st.session_state["results_page"] = 1
+                st.session_state["results_page_bottom"] = 1
                 st.session_state.pop("active_result_panel", None)
             st.session_state["results_page"] = min(
                 max(1, int(st.session_state.get("results_page", 1))),
                 pages,
             )
+            st.session_state["results_page_bottom"] = st.session_state["results_page"]
             if pages > 1:
                 page = st.number_input(
                     "Trang kết quả",
@@ -1602,6 +2095,8 @@ def main() -> None:
                     max_value=pages,
                     step=1,
                     key="results_page",
+                    on_change=_sync_results_page,
+                    args=("results_page", "results_page_bottom"),
                 )
             else:
                 page = 1
@@ -1695,6 +2190,16 @@ def main() -> None:
                 st.info("Chưa có mã hàng phù hợp. Hãy thử từ khóa khác hoặc thêm mặt hàng mới.")
             else:
                 st.info("Nhập từ khóa để tìm hàng hoặc bật “Xem toàn bộ kho” để duyệt danh sách.")
+            if pages > 1:
+                st.number_input(
+                    "Trang kết quả",
+                    min_value=1,
+                    max_value=pages,
+                    step=1,
+                    key="results_page_bottom",
+                    on_change=_sync_results_page,
+                    args=("results_page_bottom", "results_page"),
+                )
 
     with tab_intake:
         _render_intake_tab(database)

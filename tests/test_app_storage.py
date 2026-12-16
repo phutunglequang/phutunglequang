@@ -16,6 +16,7 @@ from app import (
     _store_product_image,
 )
 from inventory import InventoryItem, SQLiteInventoryCache
+from sales import SaleLineRequest, SQLiteSalesRepository
 
 
 class LocalInventoryStorageTests(unittest.TestCase):
@@ -106,6 +107,56 @@ class LocalInventoryStorageTests(unittest.TestCase):
                 _save_item(InventoryItem(sku="SKU-1", name="Bị trùng"), True, database)
 
             self.assertEqual(database.get("SKU-1"), original)
+
+    def test_item_can_be_renamed_with_references_updated(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            database = SQLiteInventoryCache(database_path)
+            original = InventoryItem(
+                sku="SKU-OLD",
+                name="Phụ tùng cũ",
+                quantity=3,
+            )
+            database.create(original)
+
+            sales = SQLiteSalesRepository(database_path)
+            sale_id = sales.create_sale(
+                [SaleLineRequest("SKU-OLD", quantity=1, unit_price_vnd=100)],
+                customer_id=None,
+                idempotency_key="rename-sku-sale",
+            )
+
+            renamed = InventoryItem(
+                sku="SKU-NEW",
+                name="Phụ tùng cũ",
+                quantity=2,
+            )
+            database.rename_sku("SKU-OLD", renamed)
+
+            self.assertIsNone(database.get("SKU-OLD"))
+            self.assertEqual(database.get("SKU-NEW"), renamed)
+            self.assertEqual(
+                [(line.sku, line.quantity) for line in sales.sale_lines(sale_id)],
+                [("SKU-NEW", 1)],
+            )
+
+            with sqlite3.connect(database_path) as connection:
+                movement = connection.execute(
+                    "SELECT sku, quantity_delta FROM stock_movements"
+                ).fetchone()
+            self.assertEqual(movement, ("SKU-NEW", -1))
+
+    def test_save_item_renames_sku(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = SQLiteInventoryCache(Path(directory) / "inventory.sqlite3")
+            original = InventoryItem(sku="SKU-OLD", name="Tên cũ")
+            database.create(original)
+            renamed = InventoryItem(sku="SKU-NEW", name="Tên mới")
+
+            _save_item(renamed, False, database, previous_sku="SKU-OLD")
+
+            self.assertIsNone(database.get("SKU-OLD"))
+            self.assertEqual(database.get("SKU-NEW"), renamed)
 
 
 if __name__ == "__main__":

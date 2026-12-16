@@ -35,10 +35,12 @@ class SaleRecord:
     sale_id: str
     customer_name: str
     payment_method: str
+    payment_status: str
     sold_at: str
     total_vnd: int
     profit_vnd: int
     line_count: int
+    customer_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -98,6 +100,13 @@ class SQLiteSalesRepository:
                     """
                     ALTER TABLE sales
                     ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash'
+                    """
+                )
+            if "payment_status" not in sale_columns:
+                connection.execute(
+                    """
+                    ALTER TABLE sales
+                    ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'paid'
                     """
                 )
             connection.execute(
@@ -226,6 +235,7 @@ class SQLiteSalesRepository:
         created_by: str = "local-operator",
         customer_name: str | None = None,
         payment_method: str = "cash",
+        payment_status: str = "paid",
     ) -> str:
         if not lines:
             raise ValueError("Đơn hàng phải có ít nhất một mặt hàng.")
@@ -234,6 +244,8 @@ class SQLiteSalesRepository:
         customer_name = customer_name.strip() if customer_name else None
         if payment_method not in {"cash", "bank_transfer"}:
             raise ValueError("Hình thức thanh toán không hợp lệ.")
+        if payment_status not in {"paid", "unpaid"}:
+            raise ValueError("Trạng thái thanh toán không hợp lệ.")
         if customer_id and customer_name:
             raise ValueError("Chỉ chọn khách hàng có sẵn hoặc nhập tên khách mới.")
         if len({line.sku for line in lines}) != len(lines):
@@ -304,8 +316,9 @@ class SQLiteSalesRepository:
                 """
                 INSERT INTO sales (
                     sale_id, customer_id, status, subtotal_vnd, discount_vnd, total_vnd,
-                    created_by, created_at, sold_at, idempotency_key, payment_method
-                ) VALUES (?, ?, 'completed', ?, 0, ?, ?, ?, ?, ?, ?)
+                    created_by, created_at, sold_at, idempotency_key, payment_method,
+                    payment_status
+                ) VALUES (?, ?, 'completed', ?, 0, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     sale_id,
@@ -317,6 +330,7 @@ class SQLiteSalesRepository:
                     sold_at,
                     idempotency_key,
                     payment_method,
+                    payment_status,
                 ),
             )
 
@@ -372,6 +386,213 @@ class SQLiteSalesRepository:
                 connection.rollback()
             connection.close()
 
+    def update_sale(
+        self,
+        sale_id: str,
+        lines: Sequence[SaleLineRequest],
+        customer_id: str | None,
+        payment_method: str,
+        payment_status: str = "paid",
+        customer_name: str | None = None,
+        created_by: str = "local-operator",
+    ) -> None:
+        if not lines:
+            raise ValueError("Đơn hàng phải có ít nhất một mặt hàng.")
+        if payment_method not in {"cash", "bank_transfer"}:
+            raise ValueError("Hình thức thanh toán không hợp lệ.")
+        if payment_status not in {"paid", "unpaid"}:
+            raise ValueError("Trạng thái thanh toán không hợp lệ.")
+        customer_name = customer_name.strip() if customer_name else None
+        if customer_id and customer_name:
+            raise ValueError("Chỉ chọn khách hàng có sẵn hoặc nhập tên khách mới.")
+        if len({line.sku for line in lines}) != len(lines):
+            raise ValueError("Mỗi mã hàng chỉ được xuất hiện một lần trong đơn.")
+        for line in lines:
+            if not line.sku.strip():
+                raise ValueError("Đơn hàng có mã hàng không hợp lệ.")
+            if not isinstance(line.quantity, int) or isinstance(line.quantity, bool):
+                raise ValueError(f"Số lượng bán của {line.sku} phải là số nguyên.")
+            if line.quantity <= 0:
+                raise ValueError(f"Số lượng bán của {line.sku} phải lớn hơn 0.")
+            if not isinstance(line.unit_price_vnd, int) or isinstance(
+                line.unit_price_vnd, bool
+            ):
+                raise ValueError(f"Giá bán của {line.sku} phải là số nguyên VND.")
+            if line.unit_price_vnd < 0:
+                raise ValueError(f"Giá bán của {line.sku} không được âm.")
+
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            sale = connection.execute(
+                """
+                SELECT customer_id, discount_vnd
+                FROM sales
+                WHERE sale_id = ? AND status = 'completed'
+                """,
+                (sale_id,),
+            ).fetchone()
+            if sale is None:
+                raise ValueError("Không tìm thấy đơn hàng đã hoàn tất để chỉnh sửa.")
+
+            old_lines = {
+                row["sku"]: row
+                for row in connection.execute(
+                    """
+                    SELECT sku, quantity, unit_cost_snapshot_vnd
+                    FROM sale_lines
+                    WHERE sale_id = ?
+                    """,
+                    (sale_id,),
+                ).fetchall()
+            }
+
+            if customer_id:
+                customer = connection.execute(
+                    "SELECT active FROM customers WHERE customer_id = ?",
+                    (customer_id,),
+                ).fetchone()
+                if customer is None or (
+                    not customer["active"] and customer_id != sale["customer_id"]
+                ):
+                    raise ValueError("Khách hàng không tồn tại hoặc đã ngừng hoạt động.")
+
+            prepared_lines: list[tuple[SaleLineRequest, int, int]] = []
+            subtotal = 0
+            for line in lines:
+                item = connection.execute(
+                    "SELECT quantity, purchase_price FROM inventory WHERE sku = ?",
+                    (line.sku,),
+                ).fetchone()
+                if item is None:
+                    raise ValueError(f"Không tìm thấy mã hàng {line.sku}.")
+                old_line = old_lines.get(line.sku)
+                available_quantity = int(item["quantity"]) + (
+                    int(old_line["quantity"]) if old_line else 0
+                )
+                if line.quantity > available_quantity:
+                    raise ValueError(
+                        f"Mã {line.sku} chỉ còn {available_quantity} sản phẩm "
+                        "tính cả số lượng của đơn hiện tại."
+                    )
+                unit_cost = (
+                    int(old_line["unit_cost_snapshot_vnd"])
+                    if old_line
+                    else int(round(item["purchase_price"]))
+                )
+                line_total = line.quantity * line.unit_price_vnd
+                subtotal += line_total
+                prepared_lines.append((line, unit_cost, line_total))
+
+            discount = int(sale["discount_vnd"])
+            if subtotal < discount:
+                raise ValueError("Tổng tiền mới không đủ để áp dụng mức giảm giá của đơn.")
+
+            if customer_name:
+                customer_id = str(uuid.uuid4())
+                connection.execute(
+                    """
+                    INSERT INTO customers (
+                        customer_id, name, phone, notes, loyalty_tier, active, created_at
+                    ) VALUES (?, ?, NULL, '', '', 1, ?)
+                    """,
+                    (customer_id, customer_name, self._now()),
+                )
+
+            new_quantities = {line.sku: line.quantity for line, _, _ in prepared_lines}
+            edited_at = self._now()
+            for sku in old_lines.keys() | new_quantities.keys():
+                old_quantity = (
+                    int(old_lines[sku]["quantity"]) if sku in old_lines else 0
+                )
+                new_quantity = new_quantities.get(sku, 0)
+                quantity_delta = old_quantity - new_quantity
+                if not quantity_delta:
+                    continue
+                cursor = connection.execute(
+                    """
+                    UPDATE inventory
+                    SET quantity = quantity + ?, updated_at = ?
+                    WHERE sku = ? AND quantity + ? >= 0
+                    """,
+                    (quantity_delta, edited_at, sku, quantity_delta),
+                )
+                if cursor.rowcount != 1:
+                    raise ValueError(
+                        f"Tồn kho của {sku} đã thay đổi; hãy kiểm tra lại đơn hàng."
+                    )
+                connection.execute(
+                    """
+                    INSERT INTO stock_movements (
+                        movement_id, sku, type, quantity_delta, reference_id,
+                        created_by, created_at
+                    ) VALUES (?, ?, 'sale_edit', ?, ?, ?, ?)
+                    """,
+                    (
+                        str(uuid.uuid4()),
+                        sku,
+                        quantity_delta,
+                        sale_id,
+                        created_by,
+                        edited_at,
+                    ),
+                )
+
+            connection.execute("DELETE FROM sale_lines WHERE sale_id = ?", (sale_id,))
+            connection.executemany(
+                """
+                INSERT INTO sale_lines (
+                    sale_id, sku, quantity, unit_price_vnd,
+                    unit_cost_snapshot_vnd, line_total_vnd
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        sale_id,
+                        line.sku,
+                        line.quantity,
+                        line.unit_price_vnd,
+                        unit_cost,
+                        line_total,
+                    )
+                    for line, unit_cost, line_total in prepared_lines
+                ],
+            )
+            connection.execute(
+                """
+                UPDATE sales
+                SET customer_id = ?, payment_method = ?, payment_status = ?,
+                    subtotal_vnd = ?, total_vnd = ?
+                WHERE sale_id = ?
+                """,
+                (
+                    customer_id,
+                    payment_method,
+                    payment_status,
+                    subtotal,
+                    subtotal - discount,
+                    sale_id,
+                ),
+            )
+            connection.commit()
+        finally:
+            if connection.in_transaction:
+                connection.rollback()
+            connection.close()
+
+    def mark_sale_paid(self, sale_id: str) -> None:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE sales
+                SET payment_status = 'paid'
+                WHERE sale_id = ? AND status = 'completed'
+                """,
+                (sale_id,),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("Không tìm thấy đơn hàng đã hoàn tất.")
+
     def monthly_totals(
         self,
         start: str,
@@ -387,7 +608,8 @@ class SQLiteSalesRepository:
                 f"""
                 SELECT COALESCE(SUM(total_vnd), 0)
                 FROM sales AS s
-                WHERE s.status = 'completed' AND s.sold_at >= ? AND s.sold_at < ?{payment_filter}
+                WHERE s.status = 'completed' AND s.payment_status = 'paid'
+                    AND s.sold_at >= ? AND s.sold_at < ?{payment_filter}
                 """,
                 params,
             ).fetchone()[0]
@@ -398,7 +620,8 @@ class SQLiteSalesRepository:
                 )
                 FROM sale_lines AS sl
                 JOIN sales AS s ON s.sale_id = sl.sale_id
-                WHERE s.status = 'completed' AND s.sold_at >= ? AND s.sold_at < ?{payment_filter}
+                WHERE s.status = 'completed' AND s.payment_status = 'paid'
+                    AND s.sold_at >= ? AND s.sold_at < ?{payment_filter}
                 """,
                 params,
             ).fetchone()[0]
@@ -419,7 +642,8 @@ class SQLiteSalesRepository:
                 f"""
                 SELECT sold_at, total_vnd
                 FROM sales
-                WHERE status = 'completed' AND sold_at >= ? AND sold_at < ?{payment_filter}
+                WHERE status = 'completed' AND payment_status = 'paid'
+                    AND sold_at >= ? AND sold_at < ?{payment_filter}
                 ORDER BY sold_at
                 """,
                 params,
@@ -435,22 +659,38 @@ class SQLiteSalesRepository:
         self,
         limit: int = 100,
         payment_method: str | None = None,
+        payment_status: str | None = None,
     ) -> list[SaleRecord]:
         if limit <= 0:
             raise ValueError("Giới hạn lịch sử phải lớn hơn 0.")
         if payment_method not in {None, "", "all", "cash", "bank_transfer"}:
             raise ValueError("Hình thức thanh toán không hợp lệ.")
+        if payment_status not in {None, "", "all", "paid", "unpaid"}:
+            raise ValueError("Trạng thái thanh toán không hợp lệ.")
         payment_filter = (
             ""
             if payment_method in {None, "", "all"}
             else " AND s.payment_method = ?"
         )
-        params = (limit,) if not payment_filter else (payment_method, limit)
+        status_filter = (
+            ""
+            if payment_status in {None, "", "all"}
+            else " AND s.payment_status = ?"
+        )
+        params: tuple[object, ...] = (limit,)
+        if payment_filter and status_filter:
+            params = (payment_method, payment_status, limit)
+        elif payment_filter:
+            params = (payment_method, limit)
+        elif status_filter:
+            params = (payment_status, limit)
         with self._connect() as connection:
             rows = connection.execute(
                 f"""
-                SELECT s.sale_id, COALESCE(c.name, 'Khách lẻ') AS customer_name,
+                SELECT s.sale_id, s.customer_id,
+                    COALESCE(c.name, 'Khách lẻ') AS customer_name,
                     s.payment_method,
+                    s.payment_status,
                     s.sold_at, s.total_vnd, COUNT(sl.sku) AS line_count,
                     COALESCE(
                         SUM(sl.line_total_vnd - sl.quantity * sl.unit_cost_snapshot_vnd), 0
@@ -458,7 +698,7 @@ class SQLiteSalesRepository:
                 FROM sales AS s
                 LEFT JOIN customers AS c ON c.customer_id = s.customer_id
                 LEFT JOIN sale_lines AS sl ON sl.sale_id = s.sale_id
-                WHERE s.status = 'completed'{payment_filter}
+                WHERE s.status = 'completed'{payment_filter}{status_filter}
                 GROUP BY s.sale_id
                 ORDER BY s.sold_at DESC, s.sale_id DESC
                 LIMIT ?
@@ -470,10 +710,12 @@ class SQLiteSalesRepository:
                 sale_id=row["sale_id"],
                 customer_name=row["customer_name"],
                 payment_method=row["payment_method"] or "cash",
+                payment_status=row["payment_status"] or "paid",
                 sold_at=row["sold_at"] or "",
                 total_vnd=int(row["total_vnd"]),
                 profit_vnd=int(row["profit_vnd"]),
                 line_count=int(row["line_count"]),
+                customer_id=row["customer_id"],
             )
             for row in rows
         ]
