@@ -15,6 +15,15 @@
 - Lợi nhuận được tính bằng giá bán trừ giá nhập đã chụp tại thời điểm bán; đây là lãi gộp, chưa trừ chi phí vận hành/thuế. Đơn bán ở phase hiện tại được ghi nhận hoàn tất ngay, chưa hỗ trợ hủy hoặc hoàn đơn.
 - Lưu dữ liệu bền vững trong SQLite local.
 
+## Cấu trúc giao diện
+
+- `app.py` khởi tạo ứng dụng và điều phối các tab.
+- `ui/constants.py` chứa tiêu đề, tên tab và các giới hạn cấu hình giao diện.
+- Các tab được tách trong `ui/dashboard.py`, `ui/sales_entry.py`,
+  `ui/sales_history.py`, `ui/customer_tab.py`, `ui/inventory_tab.py` và
+  `ui/intake_tab.py`.
+- `ui/common.py` chứa tiện ích dùng chung cho giao diện.
+
 ## Cài đặt và chạy
 
 Yêu cầu Python 3.11 trở lên.
@@ -31,7 +40,7 @@ streamlit run app.py
 Windows PowerShell:
 
 ```powershell
-py -3.11 -m venv .venv
+py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 streamlit run app.py

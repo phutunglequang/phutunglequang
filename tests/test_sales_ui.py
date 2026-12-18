@@ -1,7 +1,9 @@
 import os
 import tempfile
 import unittest
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from streamlit.testing.v1 import AppTest
 
@@ -105,6 +107,11 @@ class SalesUITests(unittest.TestCase):
                     for element in app.text_input
                     if element.key == f"sale_edit_price_{sale_id}_SKU-EDIT"
                 ).set_value("15 000")
+                next(
+                    element
+                    for element in app.date_input
+                    if element.label == "Ngày đơn hàng"
+                ).set_value(date(2024, 5, 6))
                 app.run()
                 next(
                     element
@@ -116,6 +123,12 @@ class SalesUITests(unittest.TestCase):
                 self.assertFalse(app.exception)
                 updated_sale = sales.list_sales()[0]
                 self.assertEqual(updated_sale.total_vnd, 30_000)
+                self.assertEqual(
+                    datetime.fromisoformat(updated_sale.sold_at)
+                    .astimezone(ZoneInfo("Asia/Ho_Chi_Minh"))
+                    .date(),
+                    date(2024, 5, 6),
+                )
                 self.assertEqual(inventory.get("SKU-EDIT").quantity, 3)
                 self.assertEqual(sales.sale_lines(sale_id)[0].quantity, 2)
             finally:

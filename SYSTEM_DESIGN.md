@@ -8,7 +8,16 @@ Mục tiêu chi phí hạ tầng là 0 đồng trong giới hạn các gói mi�
 
 ### Hiện trạng repo
 
-Ứng dụng hiện có tra cứu, thêm, sửa, xóa phụ tùng bằng Streamlit và SQLite local; có các lớp repository/mirror dự kiến cho Firestore và Google Sheets nhưng app hiện không gọi chúng. Đã có CLI nhập phiếu CSV vào SQLite và lưu phiếu/dòng nhập; chưa có giao diện nhập phiếu, đơn bán, khách hàng, phân quyền hoặc AI. Thiết kế dưới đây là mục tiêu theo phase, không mô tả các tính năng đó như đã được triển khai.
+Ứng dụng khởi chạy từ `app.py`, dùng Streamlit và SQLite local. Giao diện được chia theo tab trong thư mục `ui/`:
+
+- Tra cứu và quản lý mặt hàng, gồm thông tin ảnh cục bộ.
+- Bán hàng, lưu đơn và dòng đơn, trừ tồn trong transaction; hỗ trợ khách hàng, hình thức/trạng thái thanh toán, xem lịch sử và chỉnh sửa đơn.
+- Quản lý khách hàng và dashboard doanh thu/lợi nhuận.
+- Nhập hàng bằng biểu mẫu hoặc CSV/XLSX vào danh sách chờ; chỉ ghi phiếu và cộng tồn khi xác nhận. `import_purchase_csv.py` cũng cung cấp CLI nhập CSV.
+
+SQLite local là nguồn dữ liệu đang hoạt động. Các lớp Firestore/Google Sheets trong `inventory.py` chưa được ứng dụng gọi; hiện chưa có đăng nhập/phân quyền, audit log, đồng bộ cloud, AI, hủy/hoàn đơn hoặc quy trình backup/restore hoàn chỉnh. Ứng dụng cũng chưa tự cấu hình truy cập LAN; phần kiến trúc và các phase bên dưới là định hướng, không phải mô tả toàn bộ chức năng đã triển khai.
+
+Một điểm chưa đáp ứng nguyên tắc sổ biến động: biểu mẫu tạo/sửa mặt hàng cho phép đặt số lượng trực tiếp qua `create`/`upsert`, không tạo `stock_movement`. Bán hàng, chỉnh sửa đơn và xác nhận phiếu nhập hiện có ghi movement tương ứng.
 
 ## 2. Nguyên tắc thiết kế
 
@@ -82,11 +91,11 @@ Thiết bị -> Streamlit trên server -> Firestore (nguồn chuẩn)
 
 ## 4. Mô hình dữ liệu
 
-Các bảng SQLite ở phase 1 và collection/document Firestore ở phase 3 cần giữ cùng ngữ nghĩa. Trường tiền tệ lưu dạng số nguyên VND (không dùng float cho tính tiền).
+Mô hình bên dưới là hợp đồng mục tiêu dùng chung cho SQLite ở phase 1 và Firestore ở phase 3, không phải bản sao chính xác của schema SQLite hiện tại. Các nghiệp vụ bán hàng lưu số tiền bằng số nguyên VND; riêng giá nhập/bán trong `InventoryItem` hiện vẫn là `float` và SQLite `REAL`. Đổi các giá này sang số nguyên VND cần migration dữ liệu tường minh.
 
 Trong giao diện hiện tại, trường nguồn nhập hiển thị là “Nơi nhập”; SQLite vẫn giữ tên cột legacy `brand` để tránh migration không cần thiết. Khi có migration schema chính thức, có thể đổi tên nội bộ đồng bộ với hợp đồng dữ liệu.
 
-Hợp đồng machine-readable nằm trong [`data_model.json`](./data_model.json); [`data_model.py`](./data_model.py) nạp các định nghĩa thành constant Python và kiểm tra những field kho đang được tích hợp với code. Đây không phải bộ sinh schema: thêm/xóa field trong JSON không tự chạy migration SQLite, thay đổi dataclass hay tạo control giao diện. Mỗi thay đổi cần cập nhật các lớp liên quan, migration dữ liệu và test; field giá VND trong hợp đồng cũng cần migration rõ ràng từ kiểu `REAL` phase 1 hiện tại.
+Hợp đồng machine-readable nằm trong [`data_model.json`](./data_model.json); [`data_model.py`](./data_model.py) nạp các định nghĩa thành constant Python và kiểm tra những field kho đang được tích hợp với code. Đây không phải bộ sinh schema: thêm/xóa field trong JSON không tự chạy migration SQLite, thay đổi dataclass hay tạo control giao diện. Mỗi thay đổi cần cập nhật các lớp liên quan, migration dữ liệu và test. Nguyên tắc thiết kế là mọi thay đổi tồn phải có movement cùng transaction; hiện tại biểu mẫu tạo/sửa mặt hàng là ngoại lệ chưa được ghi movement và cần khắc phục trước khi coi invariant này đã được thực thi đầy đủ.
 
 | Thực thể | Trường chính | Mục đích |
 |---|---|---|
@@ -95,9 +104,9 @@ Hợp đồng machine-readable nằm trong [`data_model.json`](./data_model.json
 | `customers` | `customer_id`, `name`, `phone`, `notes`, `loyalty_tier`, `active`, `created_at` | Khách hàng thân thiết; hạn chế dữ liệu cá nhân |
 | `purchase_receipts` | `receipt_id`, `supplier`, `status`, `created_by`, `created_at`, `received_at` | Phiếu nhập kho |
 | `purchase_lines` | `receipt_id`, `sku`, `quantity`, `unit_cost_vnd` | Số lượng/giá nhập từng mã |
-| `sales` | `sale_id`, `customer_id`, `status`, `subtotal_vnd`, `discount_vnd`, `total_vnd`, `created_by`, `created_at`, `sold_at`, `idempotency_key` | Đơn hàng và doanh thu |
+| `sales` | `sale_id`, `customer_id`, `status`, `subtotal_vnd`, `discount_vnd`, `total_vnd`, `created_by`, `created_at`, `sold_at`, `idempotency_key`, `payment_method`, `payment_status` | Đơn hàng, doanh thu và thanh toán |
 | `sale_lines` | `sale_id`, `sku`, `quantity`, `unit_price_vnd`, `unit_cost_snapshot_vnd`, `line_total_vnd` | Giá bán/giá vốn tại thời điểm bán |
-| `stock_movements` | `movement_id`, `sku`, `type`, `quantity_delta`, `reference_id`, `created_by`, `created_at` | Sổ biến động nhập, bán, trả, điều chỉnh |
+| `stock_movements` | `movement_id`, `sku`, `type`, `quantity_delta`, `reference_id`, `created_by`, `created_at` | Sổ biến động nhập, bán, sửa đơn, trả, điều chỉnh |
 | `audit_log` | `event_id`, `actor_id`, `action`, `entity_type`, `entity_id`, `created_at`, `metadata` | Dấu vết thao tác quan trọng |
 | `sync_outbox` | `event_id`, `entity_type`, `entity_id`, `payload/version`, `status`, `attempts`, `next_attempt_at` | Hàng đợi xuất Sheets và theo dõi đồng bộ |
 

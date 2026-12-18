@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "model_version": "1.0.0",
+  "model_version": "1.1.0",
   "description": "Hợp đồng dữ liệu dùng chung cho ứng dụng quản lý kho phụ tùng ô tô. Đây là định nghĩa; không tự chạy migration SQLite hoặc tạo giao diện.",
   "defaults": {
     "currency": "VND",
@@ -11,7 +11,9 @@
     "roles": ["employee", "manager", "admin"],
     "purchase_receipt_statuses": ["draft", "received", "cancelled"],
     "sale_statuses": ["draft", "completed", "cancelled"],
-    "stock_movement_types": ["receipt", "sale", "return", "adjustment"],
+    "payment_methods": ["cash", "bank_transfer"],
+    "payment_statuses": ["paid", "unpaid"],
+    "stock_movement_types": ["receipt", "sale", "sale_edit", "return", "adjustment"],
     "sync_outbox_statuses": ["pending", "exported", "failed"]
   },
   "entities": {
@@ -123,6 +125,7 @@
     },
     "sales": {
       "phase_status": "implemented_phase_1",
+      "implemented_statuses": ["completed"],
       "sqlite_table": "sales",
       "firestore_collection": "sales",
       "primary_key": ["sale_id"],
@@ -136,7 +139,9 @@
         "created_by": {"type": "string", "label": "Người tạo đơn", "required": true, "reference": "users.user_id", "status": "phase_1_local_operator_until_authentication"},
         "created_at": {"type": "string", "label": "Thời điểm tạo", "required": true, "format": "date-time"},
         "sold_at": {"type": "string", "label": "Thời điểm ghi nhận bán", "required": false, "nullable": true, "format": "date-time"},
-        "idempotency_key": {"type": "string", "label": "Khóa chống gửi lặp", "required": true}
+        "idempotency_key": {"type": "string", "label": "Khóa chống gửi lặp", "required": true},
+        "payment_method": {"type": "string", "label": "Hình thức thanh toán", "required": true, "default": "cash", "enum_constant": "payment_methods"},
+        "payment_status": {"type": "string", "label": "Trạng thái thanh toán", "required": true, "default": "paid", "enum_constant": "payment_statuses"}
       },
       "indexes": [["status", "sold_at"], ["customer_id", "sold_at"], ["idempotency_key"]]
     },
@@ -157,6 +162,7 @@
     },
     "stock_movements": {
       "phase_status": "implemented_phase_1_cli_streamlit_intake_and_sales",
+      "implemented_types": ["receipt", "sale", "sale_edit"],
       "sqlite_table": "stock_movements",
       "firestore_collection": "stock_movements",
       "primary_key": ["movement_id"],

@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Sequence
 from zoneinfo import ZoneInfo
@@ -395,9 +395,14 @@ class SQLiteSalesRepository:
         payment_status: str = "paid",
         customer_name: str | None = None,
         created_by: str = "local-operator",
+        sale_date: date | None = None,
     ) -> None:
         if not lines:
             raise ValueError("Đơn hàng phải có ít nhất một mặt hàng.")
+        if sale_date is not None and (
+            not isinstance(sale_date, date) or isinstance(sale_date, datetime)
+        ):
+            raise ValueError("Ngày đơn hàng không hợp lệ.")
         if payment_method not in {"cash", "bank_transfer"}:
             raise ValueError("Hình thức thanh toán không hợp lệ.")
         if payment_status not in {"paid", "unpaid"}:
@@ -426,7 +431,7 @@ class SQLiteSalesRepository:
             connection.execute("BEGIN IMMEDIATE")
             sale = connection.execute(
                 """
-                SELECT customer_id, discount_vnd
+                SELECT customer_id, discount_vnd, sold_at
                 FROM sales
                 WHERE sale_id = ? AND status = 'completed'
                 """,
@@ -434,6 +439,29 @@ class SQLiteSalesRepository:
             ).fetchone()
             if sale is None:
                 raise ValueError("Không tìm thấy đơn hàng đã hoàn tất để chỉnh sửa.")
+
+            sold_at = sale["sold_at"]
+            if sale_date is not None:
+                if sold_at:
+                    original_sold_at = datetime.fromisoformat(sold_at)
+                    if original_sold_at.tzinfo is None:
+                        original_sold_at = original_sold_at.replace(tzinfo=timezone.utc)
+                    local_sold_at = original_sold_at.astimezone(_LOCAL_TIMEZONE)
+                    local_sold_at = local_sold_at.replace(
+                        year=sale_date.year,
+                        month=sale_date.month,
+                        day=sale_date.day,
+                    )
+                else:
+                    local_sold_at = datetime(
+                        sale_date.year,
+                        sale_date.month,
+                        sale_date.day,
+                        tzinfo=_LOCAL_TIMEZONE,
+                    )
+                sold_at = local_sold_at.astimezone(timezone.utc).isoformat(
+                    timespec="seconds"
+                )
 
             old_lines = {
                 row["sku"]: row
@@ -562,7 +590,7 @@ class SQLiteSalesRepository:
                 """
                 UPDATE sales
                 SET customer_id = ?, payment_method = ?, payment_status = ?,
-                    subtotal_vnd = ?, total_vnd = ?
+                    subtotal_vnd = ?, total_vnd = ?, sold_at = ?
                 WHERE sale_id = ?
                 """,
                 (
@@ -571,6 +599,7 @@ class SQLiteSalesRepository:
                     payment_status,
                     subtotal,
                     subtotal - discount,
+                    sold_at,
                     sale_id,
                 ),
             )

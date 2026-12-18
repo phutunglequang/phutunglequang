@@ -6,14 +6,16 @@ from pathlib import Path
 
 from PIL import Image
 
-from app import (
-    _delete_item,
+from ui.common import (
     _format_vnd,
     _parse_vnd,
     _product_image_path,
+    _store_product_image,
+)
+from ui.inventory_tab import (
+    _delete_item,
     _save_item,
     _search_inventory,
-    _store_product_image,
 )
 from inventory import InventoryItem, SQLiteInventoryCache
 from sales import SaleLineRequest, SQLiteSalesRepository

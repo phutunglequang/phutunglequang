@@ -1,7 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -126,10 +126,17 @@ class SalesRepositoryTests(unittest.TestCase):
             ],
             customer_id=customer.customer_id,
             payment_method="bank_transfer",
+            sale_date=date(2020, 1, 2),
         )
 
         sale = next(
             record for record in self.sales.list_sales() if record.sale_id == sale_id
+        )
+        original_local_sold_at = datetime.fromisoformat(
+            original_sale.sold_at
+        ).astimezone(ZoneInfo("Asia/Ho_Chi_Minh"))
+        updated_local_sold_at = datetime.fromisoformat(sale.sold_at).astimezone(
+            ZoneInfo("Asia/Ho_Chi_Minh")
         )
         self.assertEqual(self.inventory.get("SKU-A").quantity, 4)
         self.assertEqual(self.inventory.get("SKU-B").quantity, 1)
@@ -138,7 +145,8 @@ class SalesRepositoryTests(unittest.TestCase):
         self.assertEqual(sale.customer_id, customer.customer_id)
         self.assertEqual(sale.payment_method, "bank_transfer")
         self.assertEqual(sale.total_vnd, 290)
-        self.assertEqual(sale.sold_at, original_sale.sold_at)
+        self.assertEqual(updated_local_sold_at.date(), date(2020, 1, 2))
+        self.assertEqual(updated_local_sold_at.time(), original_local_sold_at.time())
         self.assertEqual(
             [
                 (line.sku, line.quantity, line.unit_cost_snapshot_vnd)
