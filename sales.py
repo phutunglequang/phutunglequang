@@ -285,7 +285,8 @@ class SQLiteSalesRepository:
             subtotal = 0
             for line in lines:
                 item = connection.execute(
-                    "SELECT quantity, purchase_price FROM inventory WHERE sku = ?",
+                    "SELECT quantity, purchase_price FROM inventory "
+                    "WHERE sku = ? AND archived = 0",
                     (line.sku,),
                 ).fetchone()
                 if item is None:

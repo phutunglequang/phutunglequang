@@ -99,6 +99,38 @@ class LocalInventoryStorageTests(unittest.TestCase):
             _delete_item("SKU-1", reloaded_database)
             self.assertIsNone(reloaded_database.get("SKU-1"))
 
+    def test_deleting_sold_item_hides_it_but_preserves_sales_history(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            database = SQLiteInventoryCache(database_path)
+            database.create(
+                InventoryItem(sku="SKU-1", name="Phụ tùng", quantity=2, sale_price=100)
+            )
+            sales = SQLiteSalesRepository(database_path)
+            sale_id = sales.create_sale(
+                [SaleLineRequest("SKU-1", quantity=1, unit_price_vnd=100)],
+                customer_id=None,
+                idempotency_key="delete-item-sale",
+            )
+
+            _delete_item("SKU-1", database)
+
+            archived_item = database.get("SKU-1")
+            self.assertIsNotNone(archived_item)
+            self.assertTrue(archived_item.archived)
+            self.assertEqual(database.list_items(), [])
+            self.assertEqual(database.count(), 0)
+            self.assertEqual(
+                [(line.sku, line.name, line.quantity) for line in sales.sale_lines(sale_id)],
+                [("SKU-1", "Phụ tùng", 1)],
+            )
+            with self.assertRaisesRegex(ValueError, "Không tìm thấy mã hàng SKU-1"):
+                sales.create_sale(
+                    [SaleLineRequest("SKU-1", quantity=1, unit_price_vnd=100)],
+                    customer_id=None,
+                    idempotency_key="deleted-item-new-sale",
+                )
+
     def test_adding_existing_sku_does_not_overwrite_local_item(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database = SQLiteInventoryCache(Path(directory) / "inventory.sqlite3")

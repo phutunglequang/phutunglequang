@@ -17,7 +17,7 @@ from ui.sales_history import _render_sales_history
 
 def main() -> None:
     st.set_page_config(page_title=APP_NAME, page_icon="\U0001F697", layout="wide")
-    st.title(PAGE_TITLE)
+    # st.title(PAGE_TITLE)
     if "intake_success" in st.session_state:
         st.success(st.session_state.pop("intake_success"))
 

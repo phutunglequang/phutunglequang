@@ -25,7 +25,7 @@ Bảng mô tả cột
 1. Mã hàng (SKU) [BẮT BUỘC]
    Mã định danh duy nhất của mặt hàng. Giữ nguyên ký tự và số 0 ở đầu.
    Có thể chứa dấu "/"; không để trống. Nếu SKU trong tài liệu nguồn không chắc
-   chắn, hãy đánh dấu để người dùng xác nhận; không tự tạo hoặc sửa SKU.
+   chắn, hãy tự tạo ngắn gọn từ Tên phụ tùng.
 
 2. Tên phụ tùng [BẮT BUỘC]
    Tên mặt hàng. Không để trống.

@@ -32,6 +32,7 @@ class InventoryItem:
     notes: str = ""
     updated_at: str = ""
     image_path: str = ""
+    archived: bool = False
 
     @classmethod
     def from_mapping(cls, values: dict[str, Any]) -> "InventoryItem":
@@ -49,6 +50,7 @@ class InventoryItem:
             notes=str(values.get("notes", "") or "").strip(),
             updated_at=str(values.get("updated_at", "") or ""),
             image_path=str(values.get("image_path", "") or "").strip(),
+            archived=bool(values.get("archived", False)),
         )
 
     def search_text(self) -> str:
@@ -119,7 +121,8 @@ class SQLiteInventoryCache:
                     sale_price REAL NOT NULL,
                     notes TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    image_path TEXT NOT NULL DEFAULT ''
+                    image_path TEXT NOT NULL DEFAULT '',
+                    archived INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1))
                 )
                 """
             )
@@ -131,6 +134,11 @@ class SQLiteInventoryCache:
                 connection.execute(
                     "ALTER TABLE inventory ADD COLUMN image_path TEXT NOT NULL DEFAULT ''"
                 )
+            if "archived" not in columns:
+                connection.execute(
+                    "ALTER TABLE inventory ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 "
+                    "CHECK (archived IN (0, 1))"
+                )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
@@ -141,7 +149,22 @@ class SQLiteInventoryCache:
 
     def count(self) -> int:
         with self._connect() as connection:
-            return int(connection.execute("SELECT COUNT(*) FROM inventory").fetchone()[0])
+            return int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM inventory WHERE archived = 0"
+                ).fetchone()[0]
+            )
+
+    def stock_summary(self) -> tuple[int, float]:
+        with self._connect() as connection:
+            row = connection.execute(
+                """
+                SELECT COUNT(*), COALESCE(SUM(quantity * purchase_price), 0)
+                FROM inventory
+                WHERE archived = 0
+                """
+            ).fetchone()
+        return int(row[0]), float(row[1])
 
     def get(self, sku: str) -> InventoryItem | None:
         with self._connect() as connection:
@@ -169,9 +192,13 @@ class SQLiteInventoryCache:
                 )
         return found
 
-    def list_items(self) -> list[InventoryItem]:
+    def list_items(self, include_archived: bool = False) -> list[InventoryItem]:
+        query = "SELECT * FROM inventory"
+        if not include_archived:
+            query += " WHERE archived = 0"
+        query += " ORDER BY sku COLLATE NOCASE"
         with self._connect() as connection:
-            rows = connection.execute("SELECT * FROM inventory ORDER BY sku COLLATE NOCASE").fetchall()
+            rows = connection.execute(query).fetchall()
         return [InventoryItem.from_mapping(dict(row)) for row in rows]
 
     def create(self, item: InventoryItem) -> None:
@@ -224,7 +251,7 @@ class SQLiteInventoryCache:
                     SET sku = ?, name = ?, category = ?, brand = ?,
                         compatible_vehicle = ?, quantity = ?, unit = ?,
                         location = ?, purchase_price = ?, sale_price = ?,
-                        notes = ?, updated_at = ?, image_path = ?
+                        notes = ?, updated_at = ?, image_path = ?, archived = ?
                     WHERE sku = ?
                     """,
                     (
@@ -241,6 +268,7 @@ class SQLiteInventoryCache:
                         values["notes"],
                         values["updated_at"],
                         values["image_path"],
+                        int(values["archived"]),
                         old_sku,
                     ),
                 )
@@ -267,7 +295,40 @@ class SQLiteInventoryCache:
 
     def delete(self, sku: str) -> None:
         with self._connect() as connection:
-            connection.execute("DELETE FROM inventory WHERE sku = ?", (sku,))
+            connection.execute("BEGIN IMMEDIATE")
+            table_names = {
+                row["name"]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+            }
+            has_references = False
+            for table_name in table_names:
+                escaped_table = table_name.replace('"', '""')
+                foreign_keys = connection.execute(
+                    f'PRAGMA foreign_key_list("{escaped_table}")'
+                ).fetchall()
+                for foreign_key in foreign_keys:
+                    if foreign_key["table"] != "inventory" or foreign_key["to"] != "sku":
+                        continue
+                    escaped_column = foreign_key["from"].replace('"', '""')
+                    if connection.execute(
+                        f'SELECT 1 FROM "{escaped_table}" '
+                        f'WHERE "{escaped_column}" = ? LIMIT 1',
+                        (sku,),
+                    ).fetchone():
+                        has_references = True
+                        break
+                if has_references:
+                    break
+
+            if has_references:
+                connection.execute(
+                    "UPDATE inventory SET archived = 1, image_path = '' WHERE sku = ?",
+                    (sku,),
+                )
+            else:
+                connection.execute("DELETE FROM inventory WHERE sku = ?", (sku,))
 
     def replace_all(self, items: Iterable[InventoryItem]) -> None:
         values = [tuple(asdict(item).values()) for item in items]
@@ -277,8 +338,8 @@ class SQLiteInventoryCache:
                 """
                 INSERT INTO inventory (
                     sku, name, category, brand, compatible_vehicle, quantity, unit,
-                    location, purchase_price, sale_price, notes, updated_at, image_path
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    location, purchase_price, sale_price, notes, updated_at, image_path, archived
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 values,
             )

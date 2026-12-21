@@ -12,6 +12,95 @@ from sales import SaleLineRequest, SQLiteSalesRepository
 
 
 class SalesUITests(unittest.TestCase):
+    def test_overview_can_select_month_for_revenue_and_profit(self) -> None:
+        previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            inventory = SQLiteInventoryCache(database_path)
+            inventory.create(
+                InventoryItem(
+                    sku="SKU-OVERVIEW",
+                    name="Mặt hàng tổng quan",
+                    quantity=10,
+                    purchase_price=10_000,
+                    sale_price=20_000,
+                )
+            )
+            sales = SQLiteSalesRepository(database_path)
+            may_lines = [SaleLineRequest("SKU-OVERVIEW", quantity=2, unit_price_vnd=20_000)]
+            may_sale_id = sales.create_sale(
+                may_lines,
+                customer_id=None,
+                idempotency_key="overview-may-sale",
+            )
+            sales.update_sale(
+                may_sale_id,
+                may_lines,
+                customer_id=None,
+                payment_method="cash",
+                sale_date=date(2024, 5, 15),
+            )
+            june_lines = [SaleLineRequest("SKU-OVERVIEW", quantity=1, unit_price_vnd=30_000)]
+            june_sale_id = sales.create_sale(
+                june_lines,
+                customer_id=None,
+                idempotency_key="overview-june-sale",
+            )
+            sales.update_sale(
+                june_sale_id,
+                june_lines,
+                customer_id=None,
+                payment_method="cash",
+                sale_date=date(2024, 6, 12),
+            )
+            os.environ["INVENTORY_SQLITE_PATH"] = str(database_path)
+            app_path = Path(__file__).resolve().parents[1] / "app.py"
+            try:
+                app = AppTest.from_file(str(app_path), default_timeout=30).run()
+                app.session_state["main_tabs"] = "Tổng quan"
+                app.run()
+                next(
+                    element
+                    for element in app.date_input
+                    if element.label == "Tháng báo cáo"
+                ).set_value(date(2024, 5, 1))
+                next(
+                    element
+                    for element in app.checkbox
+                    if element.label == "Hiện lợi nhuận"
+                ).set_value(True)
+                app.run()
+
+                metrics = {element.label: element.value for element in app.metric}
+                self.assertEqual(metrics["Doanh thu tháng"], "40 000 đ")
+                self.assertEqual(metrics["Lợi nhuận tháng"], "20 000 đ")
+                self.assertEqual(metrics["Tổng số mã hàng"], "1")
+                self.assertNotIn("Tổng tiền vốn", metrics)
+                self.assertFalse(
+                    next(
+                        element
+                        for element in app.checkbox
+                        if element.label == "Hiện số tiền vốn"
+                    ).value
+                )
+                self.assertTrue(
+                    any("05/2024" in element.value for element in app.subheader)
+                )
+                next(
+                    element
+                    for element in app.checkbox
+                    if element.label == "Hiện số tiền vốn"
+                ).set_value(True)
+                app.run()
+                metrics = {element.label: element.value for element in app.metric}
+                self.assertEqual(metrics["Tổng tiền vốn"], "70 000 đ")
+                self.assertFalse(app.exception)
+            finally:
+                if previous_database_path is None:
+                    os.environ.pop("INVENTORY_SQLITE_PATH", None)
+                else:
+                    os.environ["INVENTORY_SQLITE_PATH"] = previous_database_path
+
     def test_history_can_filter_unpaid_and_mark_paid(self) -> None:
         previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
         with tempfile.TemporaryDirectory() as directory:

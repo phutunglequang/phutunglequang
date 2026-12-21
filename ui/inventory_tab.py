@@ -114,7 +114,7 @@ def _show_item_editor(
             try:
                 _delete_item(item.sku, database)
                 st.session_state.pop("active_result_panel", None)
-                st.success(f"Đã xóa {item.sku}.")
+                st.success(f"Đã xóa {item.sku} khỏi kho. Lịch sử giao dịch vẫn được giữ lại.")
                 st.rerun()
             except sqlite3.Error as exc:
                 _show_database_error(exc)
@@ -344,8 +344,11 @@ def _render_inventory_tab(
         )
         st.session_state["results_page_bottom"] = st.session_state["results_page"]
         if pages > 1:
+            page_label = (
+                f"Trang kết quả ({st.session_state['results_page']}/{pages})"
+            )
             page = st.number_input(
-                "Trang kết quả",
+                page_label,
                 min_value=1,
                 max_value=pages,
                 step=1,
@@ -447,7 +450,7 @@ def _render_inventory_tab(
             st.info("Nhập từ khóa để tìm hàng hoặc bật “Xem toàn bộ kho” để duyệt danh sách.")
         if pages > 1:
             st.number_input(
-                "Trang kết quả",
+                page_label,
                 min_value=1,
                 max_value=pages,
                 step=1,

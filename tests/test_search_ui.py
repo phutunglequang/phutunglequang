@@ -111,10 +111,10 @@ class SearchUITests(unittest.TestCase):
             SQLiteInventoryCache(database_path).replace_all(
                 [
                     InventoryItem(
-                        sku=f"PAGINATION-{index:02}",
+                        sku=f"PAGINATION-{index:03}",
                         name=f"Phụ tùng thử {index}",
                     )
-                    for index in range(26)
+                    for index in range(276)
                 ]
             )
             os.environ["INVENTORY_SQLITE_PATH"] = str(database_path)
@@ -131,9 +131,13 @@ class SearchUITests(unittest.TestCase):
                 page_selectors = [
                     element
                     for element in app.number_input
-                    if element.label == "Trang kết quả"
+                    if element.key in {"results_page", "results_page_bottom"}
                 ]
                 self.assertEqual(len(page_selectors), 2)
+                self.assertEqual(
+                    {element.label for element in page_selectors},
+                    {"Trang kết quả (1/12)"},
+                )
 
                 next(
                     element
@@ -143,6 +147,14 @@ class SearchUITests(unittest.TestCase):
                 app.run()
                 self.assertEqual(app.session_state["results_page"], 2)
                 self.assertEqual(app.session_state["results_page_bottom"], 2)
+                self.assertEqual(
+                    {
+                        element.label
+                        for element in app.number_input
+                        if element.key in {"results_page", "results_page_bottom"}
+                    },
+                    {"Trang kết quả (2/12)"},
+                )
 
                 next(
                     element
@@ -152,6 +164,14 @@ class SearchUITests(unittest.TestCase):
                 app.run()
                 self.assertEqual(app.session_state["results_page"], 1)
                 self.assertEqual(app.session_state["results_page_bottom"], 1)
+                self.assertEqual(
+                    {
+                        element.label
+                        for element in app.number_input
+                        if element.key in {"results_page", "results_page_bottom"}
+                    },
+                    {"Trang kết quả (1/12)"},
+                )
                 self.assertFalse(app.exception)
             finally:
                 if previous_database_path is None:

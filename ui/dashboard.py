@@ -1,37 +1,53 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import calendar
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 import streamlit as st
 
+from inventory import SQLiteInventoryCache
 from sales import SQLiteSalesRepository
 from ui.common import _format_vnd
 from ui.constants import DASHBOARD_HEADING, TIMEZONE_NAME
 
-def _current_month_bounds() -> tuple[datetime, str, str]:
-    local_now = datetime.now(ZoneInfo(TIMEZONE_NAME))
+def _month_bounds(selected_month: date) -> tuple[str, str]:
+    local_timezone = ZoneInfo(TIMEZONE_NAME)
     month_start = datetime(
-        local_now.year,
-        local_now.month,
+        selected_month.year,
+        selected_month.month,
         1,
-        tzinfo=local_now.tzinfo,
+        tzinfo=local_timezone,
     )
     next_month_start = (
-        datetime(local_now.year + 1, 1, 1, tzinfo=local_now.tzinfo)
-        if local_now.month == 12
-        else datetime(local_now.year, local_now.month + 1, 1, tzinfo=local_now.tzinfo)
+        datetime(selected_month.year + 1, 1, 1, tzinfo=local_timezone)
+        if selected_month.month == 12
+        else datetime(
+            selected_month.year,
+            selected_month.month + 1,
+            1,
+            tzinfo=local_timezone,
+        )
     )
     return (
-        local_now,
         month_start.astimezone(timezone.utc).isoformat(timespec="seconds"),
         next_month_start.astimezone(timezone.utc).isoformat(timespec="seconds"),
     )
 
 
 def _render_store_dashboard(sales: SQLiteSalesRepository) -> bool:
-    local_now, month_start, next_month_start = _current_month_bounds()
-    st.subheader(f"{DASHBOARD_HEADING} · {local_now.strftime('%m/%Y')}")
+    inventory = SQLiteInventoryCache(sales.path)
+    local_now = datetime.now(ZoneInfo(TIMEZONE_NAME))
+    selected_date = st.date_input(
+        "Tháng báo cáo",
+        value=local_now.date(),
+        max_value=local_now.date(),
+        format="DD/MM/YYYY",
+        key="dashboard_month",
+    )
+    month_start, next_month_start = _month_bounds(selected_date)
+    st.subheader(f"{DASHBOARD_HEADING} · {selected_date.strftime('%m/%Y')}")
+    st.caption("Chọn một ngày trong tháng cần xem; báo cáo sẽ tính toàn bộ tháng đó.")
     payment_filter = st.selectbox(
         "Hình thức thanh toán",
         ["all", "cash", "bank_transfer"],
@@ -52,24 +68,39 @@ def _render_store_dashboard(sales: SQLiteSalesRepository) -> bool:
         next_month_start,
         payment_filter,
     )
+    item_count, stock_capital = inventory.stock_summary()
     show_profit = st.checkbox("Hiện lợi nhuận", value=False, key="show_store_profit")
-    metrics = st.columns(2 if show_profit else 1)
-    with metrics[0]:
-        st.metric("Doanh thu tháng", f"{_format_vnd(revenue)} đ")
+    show_capital = st.checkbox("Hiện số tiền vốn", value=False, key="show_store_capital")
+    metric_values = [
+        ("Doanh thu tháng", f"{_format_vnd(revenue)} đ"),
+        ("Tổng số mã hàng", f"{item_count:,}".replace(",", " ")),
+    ]
     if show_profit:
-        with metrics[1]:
-            st.metric("Lợi nhuận tháng", f"{_format_vnd(profit)} đ")
+        metric_values.append(("Lợi nhuận tháng", f"{_format_vnd(profit)} đ"))
+    if show_capital:
+        metric_values.append(("Tổng tiền vốn", f"{_format_vnd(stock_capital)} đ"))
 
+    metrics = st.columns(len(metric_values))
+    for column, (label, value) in zip(metrics, metric_values):
+        with column:
+            st.metric(label, value)
+
+    days_in_month = calendar.monthrange(selected_date.year, selected_date.month)[1]
+    last_day = (
+        min(days_in_month, local_now.day)
+        if (selected_date.year, selected_date.month) == (local_now.year, local_now.month)
+        else days_in_month
+    )
     chart_data = [
         {
             "Ngày": f"{day:02d}",
             "Doanh thu": daily_totals.get(
-                datetime(local_now.year, local_now.month, day).date().isoformat(),
+                date(selected_date.year, selected_date.month, day).isoformat(),
                 0,
             ),
         }
-        for day in range(1, local_now.day + 1)
+        for day in range(1, last_day + 1)
     ]
-    st.caption("Doanh thu theo ngày trong tháng")
+    st.caption(f"Doanh thu theo ngày trong tháng {selected_date.strftime('%m/%Y')}")
     st.line_chart(chart_data, x="Ngày", y="Doanh thu", height=180)
     return show_profit

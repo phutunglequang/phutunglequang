@@ -123,6 +123,33 @@ class InventoryCacheTests(unittest.TestCase):
         self.assertEqual(self.cache.get("NEW").quantity, 5)
         self.assertEqual(self.cache.get("NEW").image_path, "new.png")
 
+    def test_stock_summary_counts_active_items_and_values_current_stock(self) -> None:
+        self.cache.replace_all(
+            [
+                InventoryItem(
+                    sku="SKU-1",
+                    name="Mặt hàng một",
+                    quantity=5,
+                    purchase_price=10_000,
+                ),
+                InventoryItem(
+                    sku="SKU-2",
+                    name="Mặt hàng hai",
+                    quantity=3,
+                    purchase_price=5_000,
+                ),
+                InventoryItem(
+                    sku="SKU-ARCHIVED",
+                    name="Mặt hàng đã ẩn",
+                    quantity=50,
+                    purchase_price=1_000,
+                    archived=True,
+                ),
+            ]
+        )
+
+        self.assertEqual(self.cache.stock_summary(), (2, 65_000))
+
     def test_existing_database_is_migrated_with_empty_image_path(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database_path = Path(directory) / "legacy.sqlite3"
