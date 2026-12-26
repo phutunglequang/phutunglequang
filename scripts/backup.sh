@@ -3,12 +3,22 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-# echo "Script directory: $SCRIPT_DIR"
-# echo "Project root: $PROJECT_ROOT"
+echo "Script directory: $SCRIPT_DIR"
+echo "Project root: $PROJECT_ROOT"
 
 DB="$PROJECT_ROOT/data/inventory_cache.sqlite3"   # SQLite database file
 IMG="$PROJECT_ROOT/data/product_images"           # Product images directory
 REMOTE="gdrive:Backupdata/inventory"              # Destination path on Google Drive
+
+if [ ! -f "$DB" ]; then
+  echo "ERROR: database file not found: $DB" >&2
+  exit 1
+fi
+
+if [ ! -d "$IMG" ]; then
+  echo "ERROR: image directory not found: $IMG" >&2
+  # exit 1
+fi
 
 KEEP_DAYS=30
 TODAY="$(date +%F)"

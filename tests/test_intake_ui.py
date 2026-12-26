@@ -5,10 +5,45 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from inventory import SQLiteInventoryCache
+from intake import IntakeDraft
+from inventory import InventoryItem, SQLiteInventoryCache
+from ui.intake_tab import _apply_intake_table_edits
 
 
 class IntakeQueueUITests(unittest.TestCase):
+    def test_queue_editor_applies_manufacturer_and_invoice_columns(self) -> None:
+        sku = "STAGED-MANUFACTURER"
+        drafts = {
+            sku: IntakeDraft(
+                InventoryItem(sku=sku, name="Mặt hàng"),
+                quantity_to_receive=1,
+                is_new=True,
+            )
+        }
+
+        _apply_intake_table_edits(
+            drafts,
+            [
+                {
+                    "Mã hàng": sku,
+                    "Tên phụ tùng": "Mặt hàng",
+                    "Số lượng nhập thêm": 1,
+                    "Giá nhập": 100,
+                    "Giá bán": 200,
+                    "Danh mục": "",
+                    "Nơi nhập": "",
+                    "Nhà sản xuất": "Denso",
+                    "Hóa Đơn": True,
+                    "Đơn vị": "cái",
+                    "Vị trí": "",
+                    "Ghi chú": "",
+                }
+            ],
+        )
+
+        self.assertEqual(drafts[sku].item.manufacturer, "Denso")
+        self.assertTrue(drafts[sku].item.has_invoice)
+
     def test_multiple_pending_items_render_one_editor_form(self) -> None:
         previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
         with tempfile.TemporaryDirectory() as directory:

@@ -103,6 +103,9 @@ hoặc `sqlite_path` trong `.streamlit/secrets.toml`.
   các thay đổi ngoài phạm vi.
 - Đọc implementation và tests liên quan trước khi suy luận hành vi; các tài liệu
   thiết kế có thể mô tả cả phần đã triển khai lẫn kế hoạch tương lai.
-- Giữ thay đổi nhỏ, theo style hiện có; cập nhật tests và tài liệu liên quan.
+- Giữ thay đổi nhỏ, theo style hiện có; cập nhật tests và tài liệu hiện có khi
+  thay đổi ảnh hưởng hành vi, kiến trúc, dữ liệu, cài đặt hoặc vận hành. Không
+  tạo tài liệu trùng lặp; phân biệt rõ chức năng đang chạy với kế hoạch. Refactor
+  nội bộ không làm thay đổi những nội dung này không cần cập nhật tài liệu.
 - Khi bàn giao, nêu file/luồng đã đổi, lệnh kiểm tra đã chạy và kết quả, cùng
   mọi việc còn dang dở hoặc giả định chưa xác minh.

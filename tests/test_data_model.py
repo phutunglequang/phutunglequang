@@ -17,6 +17,13 @@ class DataModelTests(unittest.TestCase):
         python_fields = {field.name for field in fields(InventoryItem)}
         mapped_fields = set(INVENTORY_CANONICAL_TO_PYTHON_FIELDS.values())
 
+        self.assertIn("manufacturer", python_fields)
+        self.assertIn("has_invoice", python_fields)
+        self.assertIs(
+            ENTITY_SCHEMAS["inventory"]["fields"]["has_invoice"]["default"],
+            False,
+        )
+        self.assertNotIn("compatible_vehicle", python_fields)
         self.assertLessEqual(mapped_fields, python_fields)
         self.assertLessEqual(set(INVENTORY_SEARCH_FIELDS), python_fields)
         self.assertLessEqual(set(SHEET_COLUMNS), python_fields)

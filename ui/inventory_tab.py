@@ -129,7 +129,8 @@ def _show_item_details(item: InventoryItem, database: SQLiteInventoryCache) -> N
             st.write(f"**Mã hàng:** {item.sku}")
             st.write(f"**Danh mục:** {item.category or '—'}")
             st.write(f"**Nơi nhập:** {item.brand or '—'}")
-            st.write(f"**Dòng xe tương thích:** {item.compatible_vehicle or '—'}")
+            st.write(f"**Nhà sản xuất:** {item.manufacturer or '—'}")
+            st.write(f"**Hóa Đơn:** {'Có' if item.has_invoice else 'Không'}")
             st.write(f"**Vị trí:** {item.location or '—'}")
         with right:
             st.write(f"**Tồn kho:** {item.quantity} {item.unit}")
@@ -186,7 +187,8 @@ def _item_form(
             )
             purchase_price = st.text_input("Giá nhập (VND)", value=_format_vnd(values.purchase_price))
         with col2:
-            compatible_vehicle = st.text_input("Dòng xe tương thích", value=values.compatible_vehicle)
+            manufacturer = st.text_input("Nhà sản xuất", value=values.manufacturer)
+            has_invoice = st.checkbox("Hóa Đơn", value=values.has_invoice)
             unit = st.text_input("Đơn vị", value=values.unit)
             location = st.text_input("Vị trí lưu kho", value=values.location)
             sale_price = st.text_input("Giá bán (VND)", value=_format_vnd(values.sale_price))
@@ -268,7 +270,8 @@ def _item_form(
         name=name,
         category=category.strip(),
         brand=source.strip(),
-        compatible_vehicle=compatible_vehicle.strip(),
+        manufacturer=manufacturer.strip(),
+        has_invoice=has_invoice,
         quantity=int(quantity),
         unit=unit.strip() or "cái",
         location=location.strip(),
@@ -317,7 +320,7 @@ def _render_inventory_tab(
         st.markdown("**Tìm mặt hàng**")
         query = st.text_input(
             "Tìm mặt hàng",
-            placeholder="Mã hàng, tên, nơi nhập hoặc dòng xe...",
+            placeholder="Mã hàng, tên, nơi nhập hoặc nhà sản xuất...",
             help="Tìm gần đúng trong dữ liệu SQLite local. Có thể bỏ trống và bật xem toàn bộ kho.",
             key="inventory_query",
             label_visibility="collapsed",
@@ -390,8 +393,8 @@ def _render_inventory_tab(
                         sale_price = f"{_format_vnd(item.sale_price)} đ" if item.sale_price else "Chưa thiết lập"
                         summary.append(f"Giá bán: {sale_price}")
                         st.caption(" · ".join(summary))
-                        if item.compatible_vehicle:
-                            st.caption(f"Dòng xe: {item.compatible_vehicle}")
+                        if item.manufacturer:
+                            st.caption(f"Nhà sản xuất: {item.manufacturer}")
                         if item.location:
                             st.caption(f"Vị trí: {item.location}")
                         add_column, details_column, edit_column = st.columns(3)

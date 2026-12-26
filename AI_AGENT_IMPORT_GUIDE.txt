@@ -18,7 +18,8 @@ thêm cột mới, hoặc tự suy diễn mã hàng khi dữ liệu nguồn khô
 
 Tiêu đề cột chuẩn (dùng đúng thứ tự này)
 -----------------------------------------
-Mã hàng (SKU),Tên phụ tùng,Số lượng nhập,Đơn vị,Giá nhập (VND),Giá bán (VND),Danh mục,Nơi nhập,Dòng xe tương thích,Vị trí lưu kho,Ghi chú
+Mã hàng (SKU),Tên phụ tùng,Số lượng nhập,Đơn vị,Giá nhập (VND),Giá bán (VND),Danh mục,Nơi nhập,Nhà sản xuất,Hóa Đơn,Vị trí lưu kho,Ghi chú
+Tiêu đề cũ "Dòng xe tương thích" vẫn được chấp nhận khi import file đã tạo trước đây.
 
 Bảng mô tả cột
 --------------
@@ -55,13 +56,17 @@ Bảng mô tả cột
 8. Nơi nhập [TÙY CHỌN]
    Nhà cung cấp hoặc nơi nhập hàng. Nếu để trống, SKU đã có giữ giá trị hiện tại.
 
-9. Dòng xe tương thích [TÙY CHỌN]
-   Các dòng xe phù hợp. Nếu để trống, SKU đã có giữ giá trị hiện tại.
+9. Nhà sản xuất [TÙY CHỌN]
+   Hãng sản xuất phụ tùng. Nếu để trống, SKU đã có giữ giá trị hiện tại.
 
-10. Vị trí lưu kho [TÙY CHỌN]
+10. Hóa Đơn [TÙY CHỌN]
+    Có thể nhập yes/true/1 hoặc no/false/0. Nếu để trống, SKU đã có giữ giá trị
+    hiện tại; SKU mới mặc định là no.
+
+11. Vị trí lưu kho [TÙY CHỌN]
     Vị trí sản phẩm trong kho. Nếu để trống, SKU đã có giữ giá trị hiện tại.
 
-11. Ghi chú [TÙY CHỌN]
+12. Ghi chú [TÙY CHỌN]
     Thông tin bổ sung. Nếu để trống, SKU đã có giữ ghi chú hiện tại.
 
 Quy tắc xử lý của ứng dụng
@@ -80,13 +85,13 @@ Quy tắc xử lý của ứng dụng
 
 Ví dụ CSV
 ---------
-Mã hàng (SKU),Tên phụ tùng,Số lượng nhập,Đơn vị,Giá nhập (VND),Giá bán (VND),Danh mục,Nơi nhập,Dòng xe tương thích,Vị trí lưu kho,Ghi chú
-PT001,Lọc gió động cơ,12,cái,85000,120000,Lọc,Trung Hiếu,Toyota Vios,Kệ A1,Hàng mẫu
-00027,Chụp bụi lắp,4,bộ,65000,100000,Chụp Bụi Lắp,Trung Hiếu,Ford Ranger,Kệ B2,
+Mã hàng (SKU),Tên phụ tùng,Số lượng nhập,Đơn vị,Giá nhập (VND),Giá bán (VND),Danh mục,Nơi nhập,Nhà sản xuất,Hóa Đơn,Vị trí lưu kho,Ghi chú
+PT001,Lọc gió động cơ,12,cái,85000,120000,Lọc,Trung Hiếu,Denso,yes,Kệ A1,Hàng mẫu
+00027,Chụp bụi lắp,4,bộ,65000,100000,Chụp Bụi Lắp,Trung Hiếu,Ford,no,Kệ B2,
 
 Hướng dẫn ngắn cho AI agent
 ---------------------------
-Hãy chuyển dữ liệu nguồn thành CSV UTF-8 theo đúng 11 cột và đúng thứ tự trong
+Hãy chuyển dữ liệu nguồn thành CSV UTF-8 theo đúng 12 cột và đúng thứ tự trong
 file này. Giữ nguyên SKU, bao gồm số 0 ở đầu; không tự tạo hoặc sửa SKU.
 Mỗi SKU chỉ một dòng. Số lượng nhập phải là số nguyên lớn hơn 0. Giá VND là số
 nguyên không âm. Không bổ sung thông tin không có trong nguồn. Nếu giá trị bắt

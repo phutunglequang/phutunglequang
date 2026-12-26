@@ -26,6 +26,7 @@ class PurchaseCsvImportTests(unittest.TestCase):
                     quantity=2,
                     purchase_price=40,
                     sale_price=80,
+                    has_invoice=True,
                     image_path="existing-product.png",
                 )
             )
@@ -49,10 +50,12 @@ class PurchaseCsvImportTests(unittest.TestCase):
             self.assertEqual(existing.category, "Phanh")
             self.assertEqual(existing.purchase_price, 65)
             self.assertEqual(existing.sale_price, 80)
+            self.assertTrue(existing.has_invoice)
             self.assertEqual(existing.image_path, "existing-product.png")
             self.assertEqual(new_item.quantity, 3)
             self.assertEqual(new_item.purchase_price, 70)
             self.assertEqual(new_item.sale_price, 0)
+            self.assertFalse(new_item.has_invoice)
 
             with sqlite3.connect(database_path) as connection:
                 self.assertEqual(

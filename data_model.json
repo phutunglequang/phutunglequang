@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "model_version": "1.1.0",
+  "model_version": "1.3.0",
   "description": "Hợp đồng dữ liệu dùng chung cho ứng dụng quản lý kho phụ tùng ô tô. Đây là định nghĩa; không tự chạy migration SQLite hoặc tạo giao diện.",
   "defaults": {
     "currency": "VND",
@@ -42,7 +42,8 @@
         "name": {"type": "string", "label": "Tên phụ tùng", "required": true, "status": "implemented"},
         "category": {"type": "string", "label": "Danh mục", "required": false, "default": "", "status": "implemented"},
         "brand": {"type": "string", "label": "Nơi nhập", "required": false, "default": "", "status": "implemented", "description": "Giữ tên cột SQLite legacy brand để tương thích dữ liệu hiện có."},
-        "compatible_vehicle": {"type": "string", "label": "Dòng xe tương thích", "required": false, "default": "", "status": "implemented"},
+        "manufacturer": {"type": "string", "label": "Nhà sản xuất", "required": false, "default": "", "status": "implemented"},
+        "has_invoice": {"type": "boolean", "label": "Hóa Đơn", "required": true, "default": false, "status": "implemented"},
         "quantity": {"type": "integer", "label": "Số lượng tồn", "required": true, "minimum": 0, "default": 0, "status": "implemented"},
         "unit": {"type": "string", "label": "Đơn vị", "required": true, "default": "cái", "status": "implemented"},
         "location": {"type": "string", "label": "Vị trí lưu kho", "required": false, "default": "", "status": "implemented"},
@@ -54,8 +55,8 @@
         "revision": {"type": "integer", "label": "Phiên bản dữ liệu", "required": true, "minimum": 1, "default": 1, "status": "planned_phase_3"},
         "deleted_at": {"type": "string", "label": "Thời điểm xóa mềm", "required": false, "nullable": true, "format": "date-time", "status": "planned_phase_3"}
       },
-      "indexes": [["sku"], ["name"], ["category"], ["brand"], ["compatible_vehicle"], ["updated_at"]],
-      "search_text_fields": ["sku", "sku", "name", "category", "brand", "compatible_vehicle", "location"],
+      "indexes": [["sku"], ["name"], ["category"], ["brand"], ["manufacturer"], ["updated_at"]],
+      "search_text_fields": ["sku", "sku", "name", "category", "brand", "manufacturer", "location"],
       "compatibility": {
         "python_model": "InventoryItem",
         "canonical_to_python_fields": {
@@ -63,7 +64,8 @@
           "name": "name",
           "category": "category",
           "brand": "brand",
-          "compatible_vehicle": "compatible_vehicle",
+          "manufacturer": "manufacturer",
+          "has_invoice": "has_invoice",
           "quantity": "quantity",
           "unit": "unit",
           "location": "location",
@@ -74,7 +76,7 @@
           "image_path": "image_path"
         },
         "phase_1_price_storage": "Python currently uses float and SQLite REAL; migrate to integer VND only with an explicit data migration.",
-        "google_sheets_export_fields": ["sku", "name", "category", "brand", "compatible_vehicle", "quantity", "unit", "location", "purchase_price", "sale_price", "notes", "updated_at"]
+        "google_sheets_export_fields": ["sku", "name", "category", "brand", "manufacturer", "has_invoice", "quantity", "unit", "location", "purchase_price", "sale_price", "notes", "updated_at"]
       }
     },
     "customers": {

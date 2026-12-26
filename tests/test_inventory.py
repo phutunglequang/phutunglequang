@@ -33,7 +33,7 @@ class InventoryCacheTests(unittest.TestCase):
                 sku="FLT-001",
                 name="Lọc dầu động cơ",
                 brand="Bosch",
-                compatible_vehicle="Toyota Vios",
+                manufacturer="Denso",
             )
         )
         self.cache.upsert(InventoryItem(sku="BRK-002", name="Má phanh trước"))
@@ -42,6 +42,7 @@ class InventoryCacheTests(unittest.TestCase):
 
         self.assertEqual(results[0][0].sku, "FLT-001")
         self.assertGreater(results[0][1], 0)
+        self.assertEqual(self.cache.search("Denso")[0][0].sku, "FLT-001")
 
     def test_search_excludes_unrelated_items_but_keeps_close_typos(self) -> None:
         fortuner_item = InventoryItem(
@@ -111,10 +112,24 @@ class InventoryCacheTests(unittest.TestCase):
     def test_replace_all_removes_stale_rows_and_upsert_updates_item(self) -> None:
         self.cache.upsert(InventoryItem(sku="OLD", name="Hàng cũ"))
         self.cache.replace_all(
-            [InventoryItem(sku="NEW", name="Hàng mới", quantity=4, image_path="new.png")]
+            [
+                InventoryItem(
+                    sku="NEW",
+                    name="Hàng mới",
+                    quantity=4,
+                    image_path="new.png",
+                    has_invoice=True,
+                )
+            ]
         )
         self.cache.upsert(
-            InventoryItem(sku="NEW", name="Tên cập nhật", quantity=5, image_path="new.png")
+            InventoryItem(
+                sku="NEW",
+                name="Tên cập nhật",
+                quantity=5,
+                image_path="new.png",
+                has_invoice=True,
+            )
         )
 
         self.assertEqual(self.cache.count(), 1)
@@ -122,6 +137,7 @@ class InventoryCacheTests(unittest.TestCase):
         self.assertEqual(self.cache.get("NEW").name, "Tên cập nhật")
         self.assertEqual(self.cache.get("NEW").quantity, 5)
         self.assertEqual(self.cache.get("NEW").image_path, "new.png")
+        self.assertTrue(self.cache.get("NEW").has_invoice)
 
     def test_stock_summary_counts_active_items_and_values_current_stock(self) -> None:
         self.cache.replace_all(
@@ -150,7 +166,7 @@ class InventoryCacheTests(unittest.TestCase):
 
         self.assertEqual(self.cache.stock_summary(), (2, 65_000))
 
-    def test_existing_database_is_migrated_with_empty_image_path(self) -> None:
+    def test_existing_database_migrates_manufacturer_and_preserves_values(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             database_path = Path(directory) / "legacy.sqlite3"
             with sqlite3.connect(database_path) as connection:
@@ -167,17 +183,36 @@ class InventoryCacheTests(unittest.TestCase):
                 )
                 connection.execute(
                     """INSERT INTO inventory VALUES (
-                        'SKU-OLD', 'Legacy item', '', '', '', 1, 'cái', '',
+                        'SKU-OLD', 'Legacy item', '', '', 'Bosch', 1, 'cái', '',
                         100, 150, '', ''
                     )"""
                 )
+            connection.close()
 
             migrated = SQLiteInventoryCache(database_path)
 
+            with sqlite3.connect(database_path) as connection:
+                columns = {
+                    row[1]
+                    for row in connection.execute("PRAGMA table_info(inventory)")
+                }
+            connection.close()
+            self.assertIn("manufacturer", columns)
+            self.assertNotIn("compatible_vehicle", columns)
+            self.assertEqual(migrated.get("SKU-OLD").manufacturer, "Bosch")
+            self.assertFalse(migrated.get("SKU-OLD").has_invoice)
             self.assertEqual(migrated.get("SKU-OLD").image_path, "")
             migrated.upsert(
-                InventoryItem(sku="SKU-OLD", name="Legacy item", image_path="legacy.png")
+                InventoryItem(
+                    sku="SKU-OLD",
+                    name="Legacy item",
+                    manufacturer="Denso",
+                    has_invoice=True,
+                    image_path="legacy.png",
+                )
             )
+            self.assertEqual(migrated.get("SKU-OLD").manufacturer, "Denso")
+            self.assertTrue(migrated.get("SKU-OLD").has_invoice)
             self.assertEqual(migrated.get("SKU-OLD").image_path, "legacy.png")
 
     def test_sheets_mirror_appends_after_existing_data_not_allocated_row_count(self) -> None:

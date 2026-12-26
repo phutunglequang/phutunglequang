@@ -150,6 +150,7 @@ class LocalInventoryStorageTests(unittest.TestCase):
                 sku="SKU-OLD",
                 name="Phụ tùng cũ",
                 quantity=3,
+                has_invoice=True,
             )
             database.create(original)
 
@@ -164,6 +165,7 @@ class LocalInventoryStorageTests(unittest.TestCase):
                 sku="SKU-NEW",
                 name="Phụ tùng cũ",
                 quantity=2,
+                has_invoice=True,
             )
             database.rename_sku("SKU-OLD", renamed)
 

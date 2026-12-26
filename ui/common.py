@@ -13,7 +13,10 @@ from zoneinfo import ZoneInfo
 
 import streamlit as st
 from PIL import Image
-from streamlit.errors import StreamlitSecretNotFoundError
+try:
+    from streamlit.errors import StreamlitSecretNotFoundError
+except ImportError:  # Streamlit 1.40
+    StreamlitSecretNotFoundError = FileNotFoundError
 
 from inventory import SQLiteInventoryCache, InventoryItem
 from ui.constants import (

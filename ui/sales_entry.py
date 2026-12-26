@@ -457,7 +457,7 @@ def _render_provisional_invoice(
         with st.container(
             key="provisional_invoice_items",
             width="stretch",
-            gap=0,
+            gap=None,
         ):
             for sku in cart_skus:
                 item = inventory.get(sku)
@@ -572,7 +572,7 @@ def _render_sale_entry(
 ) -> None:
     search_query = st.text_input(
         "Tìm mặt hàng cần bán",
-        placeholder="Nhập mã hàng, tên hoặc dòng xe...",
+        placeholder="Nhập mã hàng, tên hoặc nhà sản xuất...",
         key="sale_search_query",
     )
     matches = inventory.search(search_query, limit=25) if search_query.strip() else []

@@ -10,7 +10,7 @@ from typing import Any
 import streamlit as st
 
 from intake import TEMPLATE_COLUMNS, IntakeDraft, apply_intake, build_csv_template, parse_intake_upload
-from inventory import InventoryItem, SQLiteInventoryCache
+from inventory import InventoryItem, SQLiteInventoryCache, _as_bool
 from ui.common import (
     _format_vnd,
     _remove_product_image,
@@ -177,7 +177,8 @@ def _apply_intake_table_edits(drafts: dict[str, IntakeDraft], edited_rows: Any) 
             name=name,
             category=str(row.get("Danh mục", "") or "").strip(),
             brand=str(row.get("Nơi nhập", "") or "").strip(),
-            compatible_vehicle=str(row.get("Dòng xe tương thích", "") or "").strip(),
+            manufacturer=str(row.get("Nhà sản xuất", "") or "").strip(),
+            has_invoice=_as_bool(row.get("Hóa Đơn", draft.item.has_invoice)),
             unit=str(row.get("Đơn vị", "") or "").strip() or "cái",
             location=str(row.get("Vị trí", "") or "").strip(),
             purchase_price=purchase_price,
@@ -261,7 +262,8 @@ def _render_intake_queue(
                 "Đơn vị": draft.item.unit,
                 "Danh mục": draft.item.category,
                 "Nơi nhập": draft.item.brand,
-                "Dòng xe tương thích": draft.item.compatible_vehicle,
+                "Nhà sản xuất": draft.item.manufacturer,
+                "Hóa Đơn": draft.item.has_invoice,
                 "Giá nhập": draft.item.purchase_price,
                 "Giá bán": draft.item.sale_price,
                 "Vị trí": draft.item.location,
@@ -288,6 +290,7 @@ def _render_intake_queue(
             ],
             column_config={
                 "Tên phụ tùng": st.column_config.TextColumn(required=True),
+                "Hóa Đơn": st.column_config.CheckboxColumn(),
                 "Số lượng nhập thêm": st.column_config.NumberColumn(
                     min_value=1,
                     step=1,

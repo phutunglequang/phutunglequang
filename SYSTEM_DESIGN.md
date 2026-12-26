@@ -8,16 +8,12 @@ Mục tiêu chi phí hạ tầng là 0 đồng trong giới hạn các gói mi�
 
 ### Hiện trạng repo
 
-Ứng dụng khởi chạy từ `app.py`, dùng Streamlit và SQLite local. Giao diện được chia theo tab trong thư mục `ui/`:
+- **Ứng dụng:** `app.py` khởi chạy Streamlit; giao diện ở `ui/`, nghiệp vụ và lưu trữ ở `inventory.py`, `sales.py`, `intake.py`. CLI nhập CSV nằm trong `import_purchase_csv.py`.
+- **Dữ liệu:** SQLite local là nguồn dữ liệu duy nhất đang hoạt động. Mã Firestore/Google Sheets còn lại chưa được app gọi; không có đồng bộ cloud.
+- **Luồng kho:** bán hàng và xác nhận nhập ghi cập nhật tồn cùng `stock_movements` trong transaction. Ngoại lệ đã biết: tạo/sửa mặt hàng cho phép đặt tồn trực tiếp mà không ghi movement. Import CSV mặc định dry-run; UI nhập hàng cần review/xác nhận trước khi ghi.
+- **Chưa triển khai:** đăng nhập/phân quyền, audit log, AI, hủy/hoàn đơn và quy trình backup/restore hoàn chỉnh. App không tự cấu hình truy cập LAN.
 
-- Tra cứu và quản lý mặt hàng, gồm thông tin ảnh cục bộ.
-- Bán hàng, lưu đơn và dòng đơn, trừ tồn trong transaction; hỗ trợ khách hàng, hình thức/trạng thái thanh toán, xem lịch sử và chỉnh sửa đơn.
-- Quản lý khách hàng và dashboard doanh thu/lợi nhuận.
-- Nhập hàng bằng biểu mẫu hoặc CSV/XLSX vào danh sách chờ; chỉ ghi phiếu và cộng tồn khi xác nhận. `import_purchase_csv.py` cũng cung cấp CLI nhập CSV.
-
-SQLite local là nguồn dữ liệu đang hoạt động. Các lớp Firestore/Google Sheets trong `inventory.py` chưa được ứng dụng gọi; hiện chưa có đăng nhập/phân quyền, audit log, đồng bộ cloud, AI, hủy/hoàn đơn hoặc quy trình backup/restore hoàn chỉnh. Ứng dụng cũng chưa tự cấu hình truy cập LAN; phần kiến trúc và các phase bên dưới là định hướng, không phải mô tả toàn bộ chức năng đã triển khai.
-
-Một điểm chưa đáp ứng nguyên tắc sổ biến động: biểu mẫu tạo/sửa mặt hàng cho phép đặt số lượng trực tiếp qua `create`/`upsert`, không tạo `stock_movement`. Bán hàng, chỉnh sửa đơn và xác nhận phiếu nhập hiện có ghi movement tương ứng.
+Các phase và kiến trúc bên dưới là định hướng, không phải trạng thái đã triển khai, trừ khi được ghi rõ.
 
 ## 2. Nguyên tắc thiết kế
 
@@ -100,7 +96,7 @@ Hợp đồng machine-readable nằm trong [`data_model.json`](./data_model.json
 | Thực thể | Trường chính | Mục đích |
 |---|---|---|
 | `users` | `user_id`, `username`, `password_hash`, `role`, `active`, `created_at` | Tài khoản và phân quyền |
-| `inventory` | `sku`, `name`, `category`, `brand` (Nơi nhập; legacy), `compatible_vehicle`, `unit`, `purchase_price_vnd`, `sale_price_vnd`, `quantity`, `location`, `notes`, `revision`, `updated_at`, `deleted_at` | Danh mục và tồn hiện tại |
+| `inventory` | `sku`, `name`, `category`, `brand` (Nơi nhập; legacy), `manufacturer`, `has_invoice`, `unit`, `purchase_price_vnd`, `sale_price_vnd`, `quantity`, `location`, `notes`, `revision`, `updated_at`, `deleted_at` | Danh mục và tồn hiện tại |
 | `customers` | `customer_id`, `name`, `phone`, `notes`, `loyalty_tier`, `active`, `created_at` | Khách hàng thân thiết; hạn chế dữ liệu cá nhân |
 | `purchase_receipts` | `receipt_id`, `supplier`, `status`, `created_by`, `created_at`, `received_at` | Phiếu nhập kho |
 | `purchase_lines` | `receipt_id`, `sku`, `quantity`, `unit_cost_vnd` | Số lượng/giá nhập từng mã |
@@ -114,9 +110,9 @@ Hợp đồng machine-readable nằm trong [`data_model.json`](./data_model.json
 
 ### Chỉ mục và tìm kiếm
 
-- SQLite: khóa chính/index trên `sku`; index `name`, `category`, `brand`, `compatible_vehicle`, `updated_at`, `sold_at`, `customer_id`; index kết hợp phù hợp với truy vấn lịch sử. Tìm kiếm gần đúng có thể tiếp tục dùng RapidFuzz cho 10.000 mã hàng; chỉ nạp tập dữ liệu cần thiết, phân trang kết quả và đo hiệu năng.
+- SQLite: khóa chính/index trên `sku`; index `name`, `category`, `brand`, `manufacturer`, `updated_at`, `sold_at`, `customer_id`; index kết hợp phù hợp với truy vấn lịch sử. Tìm kiếm gần đúng có thể tiếp tục dùng RapidFuzz cho 10.000 mã hàng; chỉ nạp tập dữ liệu cần thiết, phân trang kết quả và đo hiệu năng.
 - Firestore: document ID của hàng là SKU; dữ liệu đơn, dòng đơn và biến động có ID ổn định. Tạo composite indexes chỉ cho truy vấn thực sự dùng (ví dụ thời gian + trạng thái). Tránh truy vấn toàn collection để phục vụ trang danh mục hoặc mỗi lần sync.
-- Trường dòng xe nên được chuẩn hóa vào danh sách/collection quan hệ nếu nhu cầu lọc chính xác tăng; ghi chú chỉ là dữ liệu hỗ trợ tìm kiếm, không phải nguồn duy nhất cho tương thích xe.
+- Trường nhà sản xuất có thể được chuẩn hóa vào danh sách/collection quan hệ nếu nhu cầu lọc chính xác tăng.
 
 ## 5. Nghiệp vụ và tính toàn vẹn
 

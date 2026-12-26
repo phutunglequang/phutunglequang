@@ -4,11 +4,12 @@
 
 ## Chức năng
 
-- Tìm gần đúng theo mã hàng, tên, danh mục, nơi nhập, dòng xe và vị trí kho.
+- Tìm gần đúng theo mã hàng, tên, danh mục, nơi nhập, nhà sản xuất và vị trí kho.
 - Bật “Xem toàn bộ kho” để duyệt tất cả mã hàng, tối đa 25 mã mỗi trang.
 - Kết quả tìm kiếm/danh sách kho hiển thị giá bán; “Chỉnh sửa mặt hàng” mở biểu mẫu sửa và “Xem chi tiết” mở thông tin đầy đủ ngay dưới dòng được chọn. Mỗi lần chỉ mở một mặt hàng; chọn mã khác sẽ thay panel đang mở.
 - Giá nhập và giá bán dùng dấu cách phân cách hàng nghìn ở danh sách, chi tiết và biểu mẫu, ví dụ `1 234 000 đ`.
 - Có thể tải ảnh JPG, PNG hoặc WebP (tối đa 10 MB) cho từng mã hàng khi thêm/sửa; ảnh hiện ở danh sách và chi tiết. Ảnh lưu cục bộ trong thư mục `product_images/` cạnh file SQLite, không tải lên Google Sheets. Mặt hàng hiện có cần được tải ảnh lên thủ công.
+- Mỗi mã hàng có cờ **Hóa Đơn** dạng boolean (Có/Không), mặc định Không; trường này dùng được trong biểu mẫu, nhập hàng và export.
 - Thêm, sửa, xóa hàng; xem tồn kho, đơn vị, vị trí và giá. Mặt hàng đã có lịch sử giao dịch được ẩn khỏi kho thay vì xóa vật lý để giữ nguyên lịch sử bán, nhập và biến động kho.
 - Quản lý danh sách khách hàng thân thiết, tạo đơn bán và xem lịch sử bán hàng.
 - Khi xác nhận đơn, tồn kho được trừ, doanh thu và biến động kho được ghi trong cùng một transaction SQLite. Dashboard cho phép chọn tháng để xem doanh thu, lợi nhuận và biểu đồ doanh thu theo ngày; tổng số mã hàng luôn hiển thị, còn tổng tiền vốn tồn kho ẩn mặc định và có thể bật bằng checkbox.
@@ -29,6 +30,8 @@
 ## Cài đặt và chạy
 
 Yêu cầu Python 3.11 trở lên.
+Streamlit được ghim ở phiên bản `1.55.0` vì các bản mới hơn hiện gặp lỗi hiển thị
+trên iOS; không nâng phiên bản nếu chưa kiểm tra lại trên iOS.
 
 Linux/macOS:
 

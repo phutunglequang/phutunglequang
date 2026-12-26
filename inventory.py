@@ -23,7 +23,7 @@ class InventoryItem:
     name: str
     category: str = ""
     brand: str = ""
-    compatible_vehicle: str = ""
+    manufacturer: str = ""
     quantity: int = 0
     unit: str = "cái"
     location: str = ""
@@ -33,6 +33,7 @@ class InventoryItem:
     updated_at: str = ""
     image_path: str = ""
     archived: bool = False
+    has_invoice: bool = False
 
     @classmethod
     def from_mapping(cls, values: dict[str, Any]) -> "InventoryItem":
@@ -41,7 +42,10 @@ class InventoryItem:
             name=str(values.get("name", "")).strip(),
             category=str(values.get("category", "") or "").strip(),
             brand=str(values.get("brand", "") or "").strip(),
-            compatible_vehicle=str(values.get("compatible_vehicle", "") or "").strip(),
+            manufacturer=str(
+                values.get("manufacturer", values.get("compatible_vehicle", "")) or ""
+            ).strip(),
+            has_invoice=_as_bool(values.get("has_invoice", False)),
             quantity=int(values.get("quantity", 0) or 0),
             unit=str(values.get("unit", "cái") or "cái").strip(),
             location=str(values.get("location", "") or "").strip(),
@@ -55,6 +59,22 @@ class InventoryItem:
 
     def search_text(self) -> str:
         return " ".join(str(getattr(self, field)) for field in INVENTORY_SEARCH_FIELDS)
+
+
+def _as_bool(value: Any) -> bool:
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        normalized = value.strip().casefold()
+        if normalized in {"true", "yes", "1"}:
+            return True
+        if normalized in {"false", "no", "0", ""}:
+            return False
+    raise ValueError(f"Expected a boolean value, received {value!r}.")
 
 
 validate_inventory_python_fields({field.name for field in fields(InventoryItem)})
@@ -113,7 +133,8 @@ class SQLiteInventoryCache:
                     name TEXT NOT NULL,
                     category TEXT NOT NULL,
                     brand TEXT NOT NULL,
-                    compatible_vehicle TEXT NOT NULL,
+                    manufacturer TEXT NOT NULL,
+                    has_invoice INTEGER NOT NULL DEFAULT 0 CHECK (has_invoice IN (0, 1)),
                     quantity INTEGER NOT NULL,
                     unit TEXT NOT NULL,
                     location TEXT NOT NULL,
@@ -130,6 +151,16 @@ class SQLiteInventoryCache:
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(inventory)").fetchall()
             }
+            if "compatible_vehicle" in columns and "manufacturer" in columns:
+                raise sqlite3.DatabaseError(
+                    "Inventory schema has both compatible_vehicle and manufacturer columns."
+                )
+            if "compatible_vehicle" in columns:
+                connection.execute(
+                    "ALTER TABLE inventory RENAME COLUMN compatible_vehicle TO manufacturer"
+                )
+                columns.remove("compatible_vehicle")
+                columns.add("manufacturer")
             if "image_path" not in columns:
                 connection.execute(
                     "ALTER TABLE inventory ADD COLUMN image_path TEXT NOT NULL DEFAULT ''"
@@ -138,6 +169,11 @@ class SQLiteInventoryCache:
                 connection.execute(
                     "ALTER TABLE inventory ADD COLUMN archived INTEGER NOT NULL DEFAULT 0 "
                     "CHECK (archived IN (0, 1))"
+                )
+            if "has_invoice" not in columns:
+                connection.execute(
+                    "ALTER TABLE inventory ADD COLUMN has_invoice INTEGER NOT NULL DEFAULT 0 "
+                    "CHECK (has_invoice IN (0, 1))"
                 )
 
     def _connect(self) -> sqlite3.Connection:
@@ -249,7 +285,7 @@ class SQLiteInventoryCache:
                     """
                     UPDATE inventory
                     SET sku = ?, name = ?, category = ?, brand = ?,
-                        compatible_vehicle = ?, quantity = ?, unit = ?,
+                        manufacturer = ?, has_invoice = ?, quantity = ?, unit = ?,
                         location = ?, purchase_price = ?, sale_price = ?,
                         notes = ?, updated_at = ?, image_path = ?, archived = ?
                     WHERE sku = ?
@@ -259,7 +295,8 @@ class SQLiteInventoryCache:
                         values["name"],
                         values["category"],
                         values["brand"],
-                        values["compatible_vehicle"],
+                        values["manufacturer"],
+                        int(values["has_invoice"]),
                         values["quantity"],
                         values["unit"],
                         values["location"],
@@ -337,9 +374,10 @@ class SQLiteInventoryCache:
             connection.executemany(
                 """
                 INSERT INTO inventory (
-                    sku, name, category, brand, compatible_vehicle, quantity, unit,
-                    location, purchase_price, sale_price, notes, updated_at, image_path, archived
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    sku, name, category, brand, manufacturer, quantity, unit,
+                    location, purchase_price, sale_price, notes, updated_at, image_path,
+                    archived, has_invoice
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 values,
             )

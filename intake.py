@@ -18,7 +18,7 @@ from xml.etree.ElementTree import ParseError
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from inventory import InventoryItem, SQLiteInventoryCache
+from inventory import InventoryItem, SQLiteInventoryCache, _as_bool
 
 
 MAX_INTAKE_ROWS = 10_000
@@ -31,7 +31,8 @@ TEMPLATE_COLUMNS = (
     ("Giá bán (VND)", False, "Giá bán hiện tại."),
     ("Danh mục", False, "Nhóm phụ tùng."),
     ("Nơi nhập", False, "Nhà cung cấp hoặc nơi nhập hàng."),
-    ("Dòng xe tương thích", False, "Dòng xe tương thích."),
+    ("Nhà sản xuất", False, "Hãng sản xuất mặt hàng."),
+    ("Hóa Đơn", False, "Có hóa đơn hay không; chấp nhận yes/no hoặc true/false."),
     ("Vị trí lưu kho", False, "Vị trí trong kho."),
     ("Ghi chú", False, "Thông tin bổ sung."),
 )
@@ -44,14 +45,23 @@ _HEADER_ALIASES = {
     "sale_price": {"saleprice", "giaban", "giabanvnd"},
     "category": {"category", "danhmuc"},
     "brand": {"brand", "noinhap"},
-    "compatible_vehicle": {"compatiblevehicle", "dongxetuongthich", "dongxe"},
+    "manufacturer": {
+        "manufacturer",
+        "maker",
+        "nhasanxuat",
+        "compatiblevehicle",
+        "dongxetuongthich",
+        "dongxe",
+    },
+    "has_invoice": {"hasinvoice", "invoice", "hoadon"},
     "location": {"location", "vitri", "vitriluukho"},
     "notes": {"notes", "ghichu"},
 }
 _FIELD_DEFAULTS: dict[str, Any] = {
     "category": "",
     "brand": "",
-    "compatible_vehicle": "",
+    "manufacturer": "",
+    "has_invoice": False,
     "unit": "cái",
     "location": "",
     "purchase_price": 0.0,
@@ -216,6 +226,8 @@ def parse_intake_upload(
                 metadata[field] = float(
                     _whole_non_negative(raw_cell, TEMPLATE_LABELS[field], row_number)
                 )
+            elif field == "has_invoice":
+                metadata[field] = _as_bool(raw_value)
             else:
                 metadata[field] = raw_value
 
