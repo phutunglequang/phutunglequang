@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import calendar
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import streamlit as st
@@ -35,6 +35,27 @@ def _month_bounds(selected_month: date) -> tuple[str, str]:
     )
 
 
+def _day_bounds(selected_day: date) -> tuple[str, str]:
+    local_timezone = ZoneInfo(TIMEZONE_NAME)
+    next_day = selected_day + timedelta(days=1)
+    day_start = datetime(
+        selected_day.year,
+        selected_day.month,
+        selected_day.day,
+        tzinfo=local_timezone,
+    )
+    next_day_start = datetime(
+        next_day.year,
+        next_day.month,
+        next_day.day,
+        tzinfo=local_timezone,
+    )
+    return (
+        day_start.astimezone(timezone.utc).isoformat(timespec="seconds"),
+        next_day_start.astimezone(timezone.utc).isoformat(timespec="seconds"),
+    )
+
+
 def _render_store_dashboard(sales: SQLiteSalesRepository) -> bool:
     inventory = SQLiteInventoryCache(sales.path)
     local_now = datetime.now(ZoneInfo(TIMEZONE_NAME))
@@ -63,6 +84,12 @@ def _render_store_dashboard(sales: SQLiteSalesRepository) -> bool:
         next_month_start,
         payment_filter,
     )
+    today_start, next_day_start = _day_bounds(local_now.date())
+    today_revenue, _ = sales.monthly_totals(
+        today_start,
+        next_day_start,
+        payment_filter,
+    )
     daily_totals = sales.daily_revenue(
         month_start,
         next_month_start,
@@ -73,6 +100,7 @@ def _render_store_dashboard(sales: SQLiteSalesRepository) -> bool:
     show_capital = st.checkbox("Hiện số tiền vốn", value=False, key="show_store_capital")
     metric_values = [
         ("Doanh thu tháng", f"{_format_vnd(revenue)} đ"),
+        ("Doanh thu hôm nay", f"{_format_vnd(today_revenue)} đ"),
         ("Tổng số mã hàng", f"{item_count:,}".replace(",", " ")),
     ]
     if show_profit:

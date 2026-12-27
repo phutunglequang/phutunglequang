@@ -1,3 +1,4 @@
+import gc
 import sqlite3
 import tempfile
 import unittest
@@ -35,6 +36,7 @@ class SalesRepositoryTests(unittest.TestCase):
         )
 
     def tearDown(self) -> None:
+        gc.collect()
         self.temporary_directory.cleanup()
 
     def test_completed_sale_deducts_stock_and_records_customer_revenue_and_profit(self) -> None:
@@ -76,6 +78,35 @@ class SalesRepositoryTests(unittest.TestCase):
         self.assertEqual(
             movements,
             [("SKU-A", -2, sale_id), ("SKU-B", -1, sale_id)],
+        )
+
+    def test_list_sales_orders_by_chronological_time_across_timezones(self) -> None:
+        older_sale_id = self.sales.create_sale(
+            [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)],
+            customer_id=None,
+            idempotency_key="sale-older",
+        )
+        newer_sale_id = self.sales.create_sale(
+            [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)],
+            customer_id=None,
+            idempotency_key="sale-newer",
+        )
+        connection = sqlite3.connect(self.database_path)
+        try:
+            connection.executemany(
+                "UPDATE sales SET sold_at = ? WHERE sale_id = ?",
+                [
+                    ("2024-01-01T00:00:00+05:00", older_sale_id),
+                    ("2023-12-31T20:00:00+00:00", newer_sale_id),
+                ],
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        self.assertEqual(
+            [sale.sale_id for sale in self.sales.list_sales()],
+            [newer_sale_id, older_sale_id],
         )
 
     def test_insufficient_stock_rolls_back_order_and_all_stock_changes(self) -> None:

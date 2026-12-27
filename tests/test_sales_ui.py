@@ -1,3 +1,4 @@
+import gc
 import os
 import tempfile
 import unittest
@@ -53,8 +54,24 @@ class SalesUITests(unittest.TestCase):
                 payment_method="cash",
                 sale_date=date(2024, 6, 12),
             )
+            today_lines = [
+                SaleLineRequest("SKU-OVERVIEW", quantity=1, unit_price_vnd=15_000)
+            ]
+            today_sale_id = sales.create_sale(
+                today_lines,
+                customer_id=None,
+                idempotency_key="overview-today-sale",
+            )
+            sales.update_sale(
+                today_sale_id,
+                today_lines,
+                customer_id=None,
+                payment_method="cash",
+                sale_date=datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date(),
+            )
             os.environ["INVENTORY_SQLITE_PATH"] = str(database_path)
             app_path = Path(__file__).resolve().parents[1] / "app.py"
+            app = None
             try:
                 app = AppTest.from_file(str(app_path), default_timeout=30).run()
                 app.session_state["main_tabs"] = "Tổng quan"
@@ -73,6 +90,7 @@ class SalesUITests(unittest.TestCase):
 
                 metrics = {element.label: element.value for element in app.metric}
                 self.assertEqual(metrics["Doanh thu tháng"], "40 000 đ")
+                self.assertEqual(metrics["Doanh thu hôm nay"], "15 000 đ")
                 self.assertEqual(metrics["Lợi nhuận tháng"], "20 000 đ")
                 self.assertEqual(metrics["Tổng số mã hàng"], "1")
                 self.assertNotIn("Tổng tiền vốn", metrics)
@@ -93,9 +111,11 @@ class SalesUITests(unittest.TestCase):
                 ).set_value(True)
                 app.run()
                 metrics = {element.label: element.value for element in app.metric}
-                self.assertEqual(metrics["Tổng tiền vốn"], "70 000 đ")
+                self.assertEqual(metrics["Tổng tiền vốn"], "60 000 đ")
                 self.assertFalse(app.exception)
             finally:
+                app = None
+                gc.collect()
                 if previous_database_path is None:
                     os.environ.pop("INVENTORY_SQLITE_PATH", None)
                 else:

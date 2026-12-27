@@ -730,7 +730,7 @@ class SQLiteSalesRepository:
                 LEFT JOIN sale_lines AS sl ON sl.sale_id = s.sale_id
                 WHERE s.status = 'completed'{payment_filter}{status_filter}
                 GROUP BY s.sale_id
-                ORDER BY s.sold_at DESC, s.sale_id DESC
+                ORDER BY julianday(s.sold_at) DESC, s.sale_id DESC
                 LIMIT ?
                 """,
                 params,
