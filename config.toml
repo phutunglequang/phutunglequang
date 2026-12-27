@@ -1,0 +1,17 @@
+# Cấu hình đường dẫn dữ liệu cục bộ cho ứng dụng.
+# Đường dẫn tương đối được tính từ thư mục gốc của dự án.
+# Trên Windows, nên dùng dấu nháy đơn 'D:\duong_dan\file' hoặc dấu gạch chéo 'D:/duong_dan/file'.
+# Thứ tự ưu tiên:
+#   - App Streamlit: .streamlit/secrets.toml -> biến môi trường -> config.toml -> mặc định
+#   - Tool import CSV: tham số --db -> biến môi trường -> config.toml -> mặc định
+# Lưu ý: scripts/backup.sh và scripts/start_app.sh hiện vẫn khai báo đường dẫn riêng trong script.
+
+[paths]
+# Đường dẫn tới file cơ sở dữ liệu SQLite.
+# Biến môi trường: INVENTORY_SQLITE_PATH | Secret: sqlite_path
+sqlite_path = "data/inventory_cache.sqlite3"
+
+# Đường dẫn tới thư mục lưu ảnh sản phẩm.
+# Biến môi trường: INVENTORY_PRODUCT_IMAGES_DIR | Secret: product_images_dir
+# Để trống "" nếu muốn lưu ảnh trong thư mục product_images/ nằm cạnh file SQLite.
+product_images_dir = "data/product_images"

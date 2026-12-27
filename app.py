@@ -5,6 +5,7 @@ import sqlite3
 import streamlit as st
 
 from sales import SQLiteSalesRepository
+from ui.bulk_edit_tab import _render_bulk_edit_tab
 from ui.common import _show_database_error, get_database
 from ui.constants import APP_NAME, PAGE_TITLE, TAB_INTAKE, TAB_LABELS
 from ui.customer_tab import _render_customer_management
@@ -37,6 +38,7 @@ def main() -> None:
         tab_history,
         tab_customers,
         tab_intake,
+        tab_bulk_edit,
         tab_overview,
     ) = st.tabs(TAB_LABELS, key="main_tabs", on_change="rerun")
 
@@ -52,6 +54,8 @@ def main() -> None:
         _render_inventory_tab(database, sales_repository)
     with tab_intake:
         _render_intake_tab(database)
+    with tab_bulk_edit:
+        _render_bulk_edit_tab(database)
 
 
 if __name__ == "__main__":

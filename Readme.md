@@ -8,7 +8,7 @@
 - Bật “Xem toàn bộ kho” để duyệt tất cả mã hàng, tối đa 25 mã mỗi trang.
 - Kết quả tìm kiếm/danh sách kho hiển thị giá bán; “Chỉnh sửa mặt hàng” mở biểu mẫu sửa và “Xem chi tiết” mở thông tin đầy đủ ngay dưới dòng được chọn. Mỗi lần chỉ mở một mặt hàng; chọn mã khác sẽ thay panel đang mở.
 - Giá nhập và giá bán dùng dấu cách phân cách hàng nghìn ở danh sách, chi tiết và biểu mẫu, ví dụ `1 234 000 đ`.
-- Có thể tải ảnh JPG, PNG hoặc WebP (tối đa 10 MB) cho từng mã hàng khi thêm/sửa; ảnh hiện ở danh sách và chi tiết. Ảnh lưu cục bộ trong thư mục `product_images/` cạnh file SQLite, không tải lên Google Sheets. Mặt hàng hiện có cần được tải ảnh lên thủ công.
+- Có thể tải ảnh JPG, PNG hoặc WebP (tối đa 10 MB) cho từng mã hàng khi thêm/sửa; ảnh hiện ở danh sách và chi tiết. Ảnh lưu cục bộ trong thư mục được cấu hình bởi `product_images_dir` (mặc định `data/product_images/`, hoặc cạnh file SQLite nếu để trống `""`), không tải lên Google Sheets. Mặt hàng hiện có cần được tải ảnh lên thủ công.
 - Mỗi mã hàng có cờ **Hóa Đơn** dạng boolean (Có/Không), mặc định Không; trường này dùng được trong biểu mẫu, nhập hàng và export.
 - Thêm, sửa, xóa hàng; xem tồn kho, đơn vị, vị trí và giá. Mặt hàng đã có lịch sử giao dịch được ẩn khỏi kho thay vì xóa vật lý để giữ nguyên lịch sử bán, nhập và biến động kho.
 - Quản lý danh sách khách hàng thân thiết, tạo đơn bán và xem lịch sử bán hàng.
@@ -51,7 +51,7 @@ python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Mở URL được Streamlit in ra, thường là `http://localhost:8501`. Database mặc định nằm tại `data/inventory_cache.sqlite3`, tương đối với thư mục dự án. Có thể đổi đường dẫn bằng biến môi trường `INVENTORY_SQLITE_PATH` hoặc cấu hình `sqlite_path` trong `.streamlit/secrets.toml`.
+Mở URL được Streamlit in ra, thường là `http://localhost:8501`. Đường dẫn file SQLite và thư mục ảnh sản phẩm được cấu hình trong [`config.toml`](./config.toml) (mặc định `data/inventory_cache.sqlite3` và `data/product_images/`, tính tương đối từ thư mục dự án). Có thể ghi đè bằng biến môi trường (`INVENTORY_SQLITE_PATH`, `INVENTORY_PRODUCT_IMAGES_DIR`) hoặc `.streamlit/secrets.toml` (`sqlite_path`, `product_images_dir`). Nếu để `product_images_dir = ""`, ảnh sẽ lưu trong thư mục `product_images/` cạnh file SQLite.
 
 ## Lưu ý dữ liệu
 
@@ -75,6 +75,19 @@ python import_purchase_csv.py don_nhap_hang/Update_HD010514_import.csv
 python import_purchase_csv.py don_nhap_hang/Update_HD010514_import.csv --apply
 ```
 
-Tool mặc định dùng `data/inventory_cache.sqlite3` (hoặc `INVENTORY_SQLITE_PATH`); dùng `--db PATH` để chỉ định database khác, ví dụ nếu đường dẫn SQLite trong Streamlit secrets được tùy chỉnh. Khi áp dụng, tool cộng số lượng nhập vào tồn hiện tại, cập nhật giá nhập theo đơn giá phiếu, giữ giá bán và thông tin hiện có của SKU, tạo mới SKU chưa có và lưu `purchase_receipts`, `purchase_lines`, `stock_movements`. `receipt_id` là khóa chống nhập trùng; nhập lại cùng mã phiếu sẽ bị từ chối. Toàn bộ phiếu, cập nhật tồn và biến động kho được ghi trong một transaction SQLite.
+Tool mặc định dùng đường dẫn từ `INVENTORY_SQLITE_PATH`, `config.toml`, hoặc `data/inventory_cache.sqlite3`; dùng `--db PATH` để chỉ định database khác, ví dụ nếu đường dẫn SQLite trong Streamlit secrets được tùy chỉnh. Khi áp dụng, tool cộng số lượng nhập vào tồn hiện tại, cập nhật giá nhập theo đơn giá phiếu, giữ giá bán và thông tin hiện có của SKU, tạo mới SKU chưa có và lưu `purchase_receipts`, `purchase_lines`, `stock_movements`. `receipt_id` là khóa chống nhập trùng; nhập lại cùng mã phiếu sẽ bị từ chối. Toàn bộ phiếu, cập nhật tồn và biến động kho được ghi trong một transaction SQLite.
 
 Trong giao diện Streamlit, tab **Nhập hàng** cho phép thêm mã mới hoặc sửa thông tin mã đã có theo phiên. Các thay đổi và file import được đưa vào danh sách chờ để review; chỉ nút **Xác nhận nhập kho** mới ghi vào SQLite. Số lượng nhập được cộng vào tồn hiện tại; xác nhận tạo phiếu nhập, dòng phiếu và stock movement trong cùng transaction. Có thể tải mẫu CSV từ giao diện hoặc import `.csv` / Excel `.xlsx` (tối đa 20 MB, 10.000 dòng). Mã hàng, tên phụ tùng và số lượng nhập là các cột bắt buộc; ô trống ở cột tùy chọn giữ giá trị hiện có khi mã đã tồn tại.
+
+## Chỉnh core.autocrlf
+
+Linux/macOS:
+
+```bash
+git config --global core.autocrlf input
+```
+Windows PowerShell:
+
+```powershell
+git config --global core.autocrlf true
+```

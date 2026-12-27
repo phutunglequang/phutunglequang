@@ -4,12 +4,14 @@ import tempfile
 import unittest
 from datetime import date, datetime
 from pathlib import Path
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 from streamlit.testing.v1 import AppTest
 
 from inventory import InventoryItem, SQLiteInventoryCache
 from sales import SaleLineRequest, SQLiteSalesRepository
+from ui import dashboard
 
 
 class SalesUITests(unittest.TestCase):
@@ -241,6 +243,113 @@ class SalesUITests(unittest.TestCase):
                 self.assertEqual(inventory.get("SKU-EDIT").quantity, 3)
                 self.assertEqual(sales.sale_lines(sale_id)[0].quantity, 2)
             finally:
+                if previous_database_path is None:
+                    os.environ.pop("INVENTORY_SQLITE_PATH", None)
+                else:
+                    os.environ["INVENTORY_SQLITE_PATH"] = previous_database_path
+
+    def test_run_backup_script_handles_success_failure_missing_and_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            scripts_dir = Path(directory) / "scripts"
+            scripts_dir.mkdir()
+            ok_script = scripts_dir / "ok.sh"
+            ok_script.write_text(
+                "#!/bin/bash\necho 'backup ok'\n",
+                encoding="utf-8",
+            )
+            fail_script = scripts_dir / "fail.sh"
+            fail_script.write_text(
+                "#!/bin/bash\necho 'backup failed' >&2\nexit 2\n",
+                encoding="utf-8",
+            )
+            slow_script = scripts_dir / "slow.sh"
+            slow_script.write_text(
+                "#!/bin/bash\necho 'starting'\nsleep 5\n",
+                encoding="utf-8",
+            )
+
+            ok_result = dashboard._run_backup_script(ok_script)
+            self.assertTrue(ok_result.ok)
+            self.assertEqual(ok_result.returncode, 0)
+            self.assertIn("backup ok", ok_result.output)
+
+            fail_result = dashboard._run_backup_script(fail_script)
+            self.assertFalse(fail_result.ok)
+            self.assertEqual(fail_result.returncode, 2)
+            self.assertIn("backup failed", fail_result.output)
+
+            missing_result = dashboard._run_backup_script(scripts_dir / "missing.sh")
+            self.assertFalse(missing_result.ok)
+            self.assertIn("Không tìm thấy script sao lưu", missing_result.message)
+
+            timeout_result = dashboard._run_backup_script(slow_script, timeout_seconds=1)
+            self.assertFalse(timeout_result.ok)
+            self.assertIn("quá thời gian chờ", timeout_result.message)
+
+    def test_overview_backup_button_runs_script_on_each_click(self) -> None:
+        previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            SQLiteInventoryCache(database_path)
+            os.environ["INVENTORY_SQLITE_PATH"] = str(database_path)
+            app_path = Path(__file__).resolve().parents[1] / "app.py"
+            first_result = dashboard.BackupRunResult(
+                ok=True,
+                message="Sao lưu hoàn tất lúc 27/12/2026 17:50:00.",
+                output="=== Done 1 ===",
+                returncode=0,
+            )
+            second_result = dashboard.BackupRunResult(
+                ok=False,
+                message="Sao lưu thất bại (mã thoát 1).",
+                output="ERROR: rclone failed",
+                returncode=1,
+            )
+            try:
+                with mock.patch(
+                    "ui.dashboard._run_backup_script",
+                    side_effect=[first_result, second_result],
+                ) as mocked_run:
+                    app = AppTest.from_file(str(app_path), default_timeout=30).run()
+                    app.session_state["main_tabs"] = "Tổng quan"
+                    app.run()
+
+                    next(
+                        element
+                        for element in app.button
+                        if element.key == "run_backup_button"
+                    ).click()
+                    app.run()
+                    self.assertFalse(app.exception)
+                    self.assertEqual(mocked_run.call_count, 1)
+                    self.assertEqual(
+                        [element.value for element in app.success],
+                        [first_result.message],
+                    )
+                    self.assertTrue(
+                        any("=== Done 1 ===" in element.value for element in app.code)
+                    )
+
+                    next(
+                        element
+                        for element in app.button
+                        if element.key == "run_backup_button"
+                    ).click()
+                    app.run()
+                    self.assertFalse(app.exception)
+                    self.assertEqual(mocked_run.call_count, 2)
+                    self.assertEqual(
+                        [element.value for element in app.error],
+                        [second_result.message],
+                    )
+                    self.assertTrue(
+                        any(
+                            "ERROR: rclone failed" in element.value
+                            for element in app.code
+                        )
+                    )
+            finally:
+                gc.collect()
                 if previous_database_path is None:
                     os.environ.pop("INVENTORY_SQLITE_PATH", None)
                 else:

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import os
 import re
 import sqlite3
 import sys
@@ -11,10 +10,10 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from config import resolve_database_path as _resolve_configured_database_path
 from inventory import InventoryItem, SQLiteInventoryCache
 
 
-PROJECT_ROOT = Path(__file__).parent
 REQUIRED_COLUMNS = {"receipt_id", "sku", "name", "quantity", "unit_cost_vnd"}
 
 
@@ -163,11 +162,7 @@ def read_purchase_csv(csv_path: Path) -> PurchaseImport:
 
 
 def resolve_database_path(configured_path: Path | None) -> Path:
-    if configured_path is not None:
-        path = configured_path
-    else:
-        path = Path(os.getenv("INVENTORY_SQLITE_PATH", "data/inventory_cache.sqlite3"))
-    return path if path.is_absolute() else PROJECT_ROOT / path
+    return _resolve_configured_database_path(configured_path)
 
 
 def _connect_readonly(database_path: Path) -> sqlite3.Connection:
@@ -382,7 +377,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--db",
         type=Path,
-        help="SQLite path (default: INVENTORY_SQLITE_PATH or data/inventory_cache.sqlite3)",
+        help="SQLite path (default: INVENTORY_SQLITE_PATH, config.toml, or data/inventory_cache.sqlite3)",
     )
     parser.add_argument(
         "--apply",

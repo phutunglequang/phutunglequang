@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import math
 import re
 import sqlite3
 import threading
 import unicodedata
-from dataclasses import asdict, dataclass, fields
+import uuid
+from dataclasses import asdict, dataclass, fields, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Literal
 
@@ -258,6 +261,139 @@ class SQLiteInventoryCache:
                 f"ON CONFLICT(sku) DO UPDATE SET {updates}",
                 tuple(values.values()),
             )
+
+    def bulk_update(
+        self,
+        items: Iterable[InventoryItem],
+        *,
+        reference_id: str | None = None,
+        created_by: str = "streamlit",
+    ) -> list[InventoryItem]:
+        incoming = list(items)
+        if not incoming:
+            return []
+
+        batch_id = reference_id or f"bulk-edit-{uuid.uuid4().hex}"
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        seen_skus: set[str] = set()
+        for item in incoming:
+            sku = item.sku.strip()
+            if not sku or sku in seen_skus:
+                raise ValueError("Danh sách cập nhật có mã hàng trống hoặc bị lặp.")
+            seen_skus.add(sku)
+            if not item.name.strip():
+                raise ValueError(f"Tên phụ tùng của {sku} không được để trống.")
+            if isinstance(item.quantity, bool) or not isinstance(item.quantity, int) or item.quantity < 0:
+                raise ValueError(f"Tồn kho của {sku} phải là số nguyên không âm.")
+            if not math.isfinite(item.purchase_price) or item.purchase_price < 0:
+                raise ValueError(f"Giá nhập của {sku} phải là số không âm.")
+            if not math.isfinite(item.sale_price) or item.sale_price < 0:
+                raise ValueError(f"Giá bán của {sku} phải là số không âm.")
+
+        editable_fields = (
+            "name",
+            "category",
+            "brand",
+            "manufacturer",
+            "has_invoice",
+            "quantity",
+            "unit",
+            "location",
+            "purchase_price",
+            "sale_price",
+            "notes",
+        )
+        updated_items: list[InventoryItem] = []
+        with self._connect() as connection:
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                has_stock_movements = (
+                    connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'stock_movements'"
+                    ).fetchone()
+                    is not None
+                )
+                for item in incoming:
+                    sku = item.sku.strip()
+                    row = connection.execute(
+                        "SELECT * FROM inventory WHERE sku = ?",
+                        (sku,),
+                    ).fetchone()
+                    if row is None:
+                        raise ValueError(f"Mã hàng {sku} không còn tồn tại trong kho.")
+                    current = InventoryItem.from_mapping(dict(row))
+                    if current.archived:
+                        raise ValueError(f"Mã hàng {sku} đã bị xóa khỏi kho nên không thể cập nhật.")
+
+                    candidate = replace(
+                        current,
+                        name=item.name.strip(),
+                        category=item.category.strip(),
+                        brand=item.brand.strip(),
+                        manufacturer=item.manufacturer.strip(),
+                        has_invoice=bool(item.has_invoice),
+                        quantity=item.quantity,
+                        unit=item.unit.strip() or "cái",
+                        location=item.location.strip(),
+                        purchase_price=float(item.purchase_price),
+                        sale_price=float(item.sale_price),
+                        notes=item.notes.strip(),
+                    )
+                    if all(
+                        getattr(candidate, field_name) == getattr(current, field_name)
+                        for field_name in editable_fields
+                    ):
+                        continue
+
+                    saved_item = replace(candidate, updated_at=now)
+                    connection.execute(
+                        """
+                        UPDATE inventory
+                        SET name = ?, category = ?, brand = ?, manufacturer = ?,
+                            has_invoice = ?, quantity = ?, unit = ?, location = ?,
+                            purchase_price = ?, sale_price = ?, notes = ?, updated_at = ?
+                        WHERE sku = ?
+                        """,
+                        (
+                            saved_item.name,
+                            saved_item.category,
+                            saved_item.brand,
+                            saved_item.manufacturer,
+                            int(saved_item.has_invoice),
+                            saved_item.quantity,
+                            saved_item.unit,
+                            saved_item.location,
+                            saved_item.purchase_price,
+                            saved_item.sale_price,
+                            saved_item.notes,
+                            saved_item.updated_at,
+                            sku,
+                        ),
+                    )
+                    quantity_delta = saved_item.quantity - current.quantity
+                    if quantity_delta != 0 and has_stock_movements:
+                        connection.execute(
+                            """
+                            INSERT INTO stock_movements (
+                                movement_id, sku, type, quantity_delta, reference_id, created_by, created_at
+                            ) VALUES (?, ?, 'bulk_edit', ?, ?, ?, ?)
+                            """,
+                            (
+                                f"{batch_id}:{sku}",
+                                sku,
+                                quantity_delta,
+                                batch_id,
+                                created_by,
+                                now,
+                            ),
+                        )
+                    updated_items.append(saved_item)
+                connection.commit()
+            except Exception:
+                if connection.in_transaction:
+                    connection.rollback()
+                raise
+        return updated_items
 
     def rename_sku(self, old_sku: str, item: InventoryItem) -> None:
         old_sku = old_sku.strip()

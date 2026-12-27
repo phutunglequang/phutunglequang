@@ -1,15 +1,152 @@
 from __future__ import annotations
 
 import calendar
+import shutil
+import subprocess
+import threading
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import streamlit as st
 
+from config import PROJECT_ROOT
 from inventory import SQLiteInventoryCache
 from sales import SQLiteSalesRepository
 from ui.common import _format_vnd
 from ui.constants import DASHBOARD_HEADING, TIMEZONE_NAME
+
+DEFAULT_BACKUP_SCRIPT = PROJECT_ROOT / "scripts" / "backup.sh"
+DEFAULT_BACKUP_TIMEOUT_SECONDS = 300
+_BACKUP_LOCK = threading.Lock()
+
+
+@dataclass(frozen=True)
+class BackupRunResult:
+    ok: bool
+    message: str
+    output: str = ""
+    returncode: int | None = None
+    ran_at: str = ""
+
+
+def _coerce_output_text(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value
+
+
+def _join_process_output(
+    stdout: str | bytes | None,
+    stderr: str | bytes | None,
+) -> str:
+    return "\n".join(
+        text.strip()
+        for text in (_coerce_output_text(stdout), _coerce_output_text(stderr))
+        if text.strip()
+    )
+
+
+def _run_backup_script(
+    script_path: Path = DEFAULT_BACKUP_SCRIPT,
+    *,
+    timeout_seconds: int = DEFAULT_BACKUP_TIMEOUT_SECONDS,
+) -> BackupRunResult:
+    ran_at = datetime.now(ZoneInfo(TIMEZONE_NAME)).strftime("%d/%m/%Y %H:%M:%S")
+    if not script_path.is_file():
+        return BackupRunResult(
+            ok=False,
+            message=f"Không tìm thấy script sao lưu: {script_path}",
+            ran_at=ran_at,
+        )
+    bash_path = shutil.which("bash")
+    if bash_path is None:
+        return BackupRunResult(
+            ok=False,
+            message="Không tìm thấy `bash` trên máy để chạy scripts/backup.sh.",
+            ran_at=ran_at,
+        )
+    if not _BACKUP_LOCK.acquire(blocking=False):
+        return BackupRunResult(
+            ok=False,
+            message="Đang có một tiến trình sao lưu khác đang chạy. Vui lòng chờ hoàn tất.",
+            ran_at=ran_at,
+        )
+    try:
+        completed = subprocess.run(
+            [bash_path, str(script_path)],
+            cwd=str(script_path.parent.parent),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_seconds,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        return BackupRunResult(
+            ok=False,
+            message=f"Sao lưu quá thời gian chờ ({timeout_seconds} giây).",
+            output=_join_process_output(exc.stdout, exc.stderr),
+            ran_at=ran_at,
+        )
+    except OSError as exc:
+        return BackupRunResult(
+            ok=False,
+            message=f"Không thể chạy scripts/backup.sh: {exc}",
+            ran_at=ran_at,
+        )
+    finally:
+        _BACKUP_LOCK.release()
+
+    output = _join_process_output(completed.stdout, completed.stderr)
+    if completed.returncode == 0:
+        return BackupRunResult(
+            ok=True,
+            message=f"Sao lưu hoàn tất lúc {ran_at}.",
+            output=output,
+            returncode=0,
+            ran_at=ran_at,
+        )
+    return BackupRunResult(
+        ok=False,
+        message=f"Sao lưu thất bại (mã thoát {completed.returncode}).",
+        output=output,
+        returncode=completed.returncode,
+        ran_at=ran_at,
+    )
+
+
+def _render_backup_section() -> None:
+    st.divider()
+    st.subheader("Sao lưu dữ liệu")
+    st.caption(
+        "Chạy `scripts/backup.sh` để sao lưu cơ sở dữ liệu SQLite và ảnh sản phẩm."
+    )
+    if st.button("Chạy sao lưu", key="run_backup_button"):
+        with st.spinner("Đang chạy sao lưu..."):
+            result = _run_backup_script()
+        st.session_state["last_backup_result"] = {
+            "ok": result.ok,
+            "message": result.message,
+            "output": result.output,
+        }
+    last_result = st.session_state.get("last_backup_result")
+    if isinstance(last_result, dict):
+        if last_result.get("ok"):
+            st.success(last_result["message"])
+        else:
+            st.error(last_result["message"])
+        output = last_result.get("output")
+        if output:
+            with st.expander(
+                "Xem chi tiết log sao lưu",
+                expanded=not last_result.get("ok"),
+            ):
+                st.code(output, language="text")
 
 def _month_bounds(selected_month: date) -> tuple[str, str]:
     local_timezone = ZoneInfo(TIMEZONE_NAME)
@@ -131,4 +268,5 @@ def _render_store_dashboard(sales: SQLiteSalesRepository) -> bool:
     ]
     st.caption(f"Doanh thu theo ngày trong tháng {selected_date.strftime('%m/%Y')}")
     st.line_chart(chart_data, x="Ngày", y="Doanh thu", height=180)
+    _render_backup_section()
     return show_profit

@@ -18,6 +18,7 @@ try:
 except ImportError:  # Streamlit 1.40
     StreamlitSecretNotFoundError = FileNotFoundError
 
+from config import resolve_database_path, resolve_product_images_dir
 from inventory import SQLiteInventoryCache, InventoryItem
 from ui.constants import (
     MAX_PRODUCT_IMAGE_BYTES as _MAX_PRODUCT_IMAGE_BYTES,
@@ -33,12 +34,21 @@ def _secret(name: str, default: Any = None) -> Any:
         return default
 
 
+def _configured_database_path() -> Path:
+    return resolve_database_path(secret_path=_secret("sqlite_path"))
+
+
 def get_database() -> SQLiteInventoryCache:
-    configured_path = Path(
-        _secret("sqlite_path", os.getenv("INVENTORY_SQLITE_PATH", "data/inventory_cache.sqlite3"))
-    )
-    database_path = configured_path if configured_path.is_absolute() else Path(__file__).resolve().parents[1] / configured_path
-    return SQLiteInventoryCache(database_path)
+    return SQLiteInventoryCache(_configured_database_path())
+
+
+def _product_images_dir(database: SQLiteInventoryCache) -> Path:
+    if database.path.resolve() == _configured_database_path().resolve():
+        return resolve_product_images_dir(
+            database_path=database.path,
+            secret_dir=_secret("product_images_dir"),
+        )
+    return database.path.parent / "product_images"
 
 
 def _timestamp() -> str:
@@ -64,7 +74,7 @@ def _product_image_path(database: SQLiteInventoryCache, image_path: str) -> Path
         return None
     if image_path in {".", ".."} or Path(image_path).name != image_path:
         raise ValueError("Ảnh sản phẩm có đường dẫn lưu không hợp lệ.")
-    return database.path.parent / "product_images" / image_path
+    return _product_images_dir(database) / image_path
 
 
 def _store_product_image(
@@ -91,7 +101,7 @@ def _store_product_image(
     sku_hash = hashlib.sha256(sku.encode("utf-8")).hexdigest()[:16]
     content_hash = hashlib.sha256(image_bytes).hexdigest()[:16]
     filename = f"{sku_hash}_{content_hash}{_PRODUCT_IMAGE_FORMATS[image_format]}"
-    image_directory = database.path.parent / "product_images"
+    image_directory = _product_images_dir(database)
     image_directory.mkdir(parents=True, exist_ok=True)
     destination = image_directory / filename
     temporary_path: Path | None = None
