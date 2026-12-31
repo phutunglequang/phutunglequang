@@ -155,6 +155,7 @@
       "fields": {
         "sale_id": {"type": "string", "label": "ID đơn hàng", "required": true, "reference": "sales.sale_id"},
         "sku": {"type": "string", "label": "Mã hàng", "required": true, "reference": "inventory.sku"},
+        "item_name": {"type": "string", "label": "Tên hàng trên đơn", "required": false, "default": "", "description": "Tên tùy chỉnh lưu riêng cho từng đơn hàng; để trống sẽ lấy theo tên hiện tại trong kho."},
         "quantity": {"type": "integer", "label": "Số lượng bán", "required": true, "minimum": 1},
         "unit_price_vnd": {"type": "integer", "label": "Giá bán mỗi đơn vị (VND)", "required": true, "minimum": 0, "currency": "VND"},
         "unit_cost_snapshot_vnd": {"type": "integer", "label": "Giá vốn tại thời điểm bán (VND)", "required": true, "minimum": 0, "currency": "VND"},

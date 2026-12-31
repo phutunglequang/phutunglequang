@@ -392,6 +392,114 @@ class SalesRepositoryTests(unittest.TestCase):
             {paid_id, unpaid_id},
         )
 
+    def test_custom_sale_line_name_is_per_order_and_preserved_on_update(self) -> None:
+        custom_sale_id = self.sales.create_sale(
+            [
+                SaleLineRequest(
+                    "SKU-A",
+                    quantity=1,
+                    unit_price_vnd=120,
+                    item_name="  Mặt hàng A (bản riêng)  ",
+                )
+            ],
+            customer_id=None,
+            idempotency_key="sale-custom-name",
+        )
+        default_sale_id = self.sales.create_sale(
+            [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)],
+            customer_id=None,
+            idempotency_key="sale-default-name",
+        )
+
+        self.assertEqual(self.inventory.get("SKU-A").name, "Mặt hàng A")
+        self.assertEqual(
+            self.sales.sale_lines(custom_sale_id)[0].name,
+            "Mặt hàng A (bản riêng)",
+        )
+        self.assertEqual(
+            self.sales.sale_lines(default_sale_id)[0].name,
+            "Mặt hàng A",
+        )
+
+        # Updating quantity/payment without specifying item_name preserves custom name.
+        self.sales.update_sale(
+            custom_sale_id,
+            [SaleLineRequest("SKU-A", quantity=2, unit_price_vnd=125)],
+            customer_id=None,
+            payment_method="bank_transfer",
+        )
+        self.assertEqual(
+            self.sales.sale_lines(custom_sale_id)[0].name,
+            "Mặt hàng A (bản riêng)",
+        )
+        self.assertEqual(self.inventory.get("SKU-A").name, "Mặt hàng A")
+
+    def test_legacy_sale_lines_table_migrates_item_name_column(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            legacy_db = Path(directory) / "legacy.sqlite3"
+            SQLiteInventoryCache(legacy_db).create(
+                InventoryItem(sku="SKU-LEG", name="Tên trong kho", quantity=3, purchase_price=10)
+            )
+            connection = sqlite3.connect(legacy_db)
+            try:
+                connection.execute(
+                    """
+                    CREATE TABLE customers (
+                        customer_id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        phone TEXT,
+                        notes TEXT NOT NULL DEFAULT '',
+                        loyalty_tier TEXT,
+                        active INTEGER NOT NULL DEFAULT 1,
+                        created_at TEXT NOT NULL
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE sales (
+                        sale_id TEXT PRIMARY KEY,
+                        customer_id TEXT,
+                        status TEXT NOT NULL,
+                        subtotal_vnd INTEGER NOT NULL,
+                        discount_vnd INTEGER NOT NULL DEFAULT 0,
+                        total_vnd INTEGER NOT NULL,
+                        created_by TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        sold_at TEXT,
+                        idempotency_key TEXT NOT NULL UNIQUE
+                    )
+                    """
+                )
+                connection.execute(
+                    """
+                    CREATE TABLE sale_lines (
+                        sale_id TEXT NOT NULL,
+                        sku TEXT NOT NULL,
+                        quantity INTEGER NOT NULL,
+                        unit_price_vnd INTEGER NOT NULL,
+                        unit_cost_snapshot_vnd INTEGER NOT NULL,
+                        line_total_vnd INTEGER NOT NULL,
+                        PRIMARY KEY (sale_id, sku)
+                    )
+                    """
+                )
+                connection.execute(
+                    "INSERT INTO sales VALUES ('S1', NULL, 'completed', 50, 0, 50, 'op', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00', 'k1')"
+                )
+                connection.execute(
+                    "INSERT INTO sale_lines VALUES ('S1', 'SKU-LEG', 1, 50, 10, 50)"
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            migrated = SQLiteSalesRepository(legacy_db)
+            lines = migrated.sale_lines("S1")
+            self.assertEqual(len(lines), 1)
+            self.assertEqual(lines[0].name, "Tên trong kho")
+            gc.collect()
+
 
 if __name__ == "__main__":
     unittest.main()

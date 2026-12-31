@@ -222,7 +222,7 @@ def _render_store_dashboard(sales: SQLiteSalesRepository) -> bool:
         payment_filter,
     )
     today_start, next_day_start = _day_bounds(local_now.date())
-    today_revenue, _ = sales.monthly_totals(
+    today_revenue, today_profit = sales.monthly_totals(
         today_start,
         next_day_start,
         payment_filter,
@@ -233,8 +233,11 @@ def _render_store_dashboard(sales: SQLiteSalesRepository) -> bool:
         payment_filter,
     )
     item_count, stock_capital = inventory.stock_summary()
-    show_profit = st.checkbox("Hiện lợi nhuận", value=False, key="show_store_profit")
-    show_capital = st.checkbox("Hiện số tiền vốn", value=False, key="show_store_capital")
+    profit_column, capital_column = st.columns(2)
+    with profit_column:
+        show_profit = st.checkbox("Hiện lợi nhuận", value=False, key="show_store_profit")
+    with capital_column:
+        show_capital = st.checkbox("Hiện số tiền vốn", value=False, key="show_store_capital")
     metric_values = [
         ("Doanh thu tháng", f"{_format_vnd(revenue)} đ"),
         ("Doanh thu hôm nay", f"{_format_vnd(today_revenue)} đ"),
@@ -242,6 +245,7 @@ def _render_store_dashboard(sales: SQLiteSalesRepository) -> bool:
     ]
     if show_profit:
         metric_values.append(("Lợi nhuận tháng", f"{_format_vnd(profit)} đ"))
+        metric_values.append(("Lợi nhuận hôm nay", f"{_format_vnd(today_profit)} đ"))
     if show_capital:
         metric_values.append(("Tổng tiền vốn", f"{_format_vnd(stock_capital)} đ"))
 

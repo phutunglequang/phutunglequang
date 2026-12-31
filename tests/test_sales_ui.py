@@ -83,6 +83,10 @@ class SalesUITests(unittest.TestCase):
                     for element in app.date_input
                     if element.label == "Tháng báo cáo"
                 ).set_value(date(2024, 5, 1))
+                app.run()
+                hidden_metrics = {element.label: element.value for element in app.metric}
+                self.assertNotIn("Lợi nhuận tháng", hidden_metrics)
+                self.assertNotIn("Lợi nhuận hôm nay", hidden_metrics)
                 next(
                     element
                     for element in app.checkbox
@@ -94,6 +98,7 @@ class SalesUITests(unittest.TestCase):
                 self.assertEqual(metrics["Doanh thu tháng"], "40 000 đ")
                 self.assertEqual(metrics["Doanh thu hôm nay"], "15 000 đ")
                 self.assertEqual(metrics["Lợi nhuận tháng"], "20 000 đ")
+                self.assertEqual(metrics["Lợi nhuận hôm nay"], "5 000 đ")
                 self.assertEqual(metrics["Tổng số mã hàng"], "1")
                 self.assertNotIn("Tổng tiền vốn", metrics)
                 self.assertFalse(

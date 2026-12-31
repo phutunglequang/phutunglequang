@@ -144,6 +144,35 @@ def _show_item_details(item: InventoryItem, database: SQLiteInventoryCache) -> N
             st.rerun()
 
 
+_UNCATEGORIZED_LABEL = "Chưa phân loại"
+
+
+def _category_label(item: InventoryItem) -> str:
+    return item.category.strip() or _UNCATEGORIZED_LABEL
+
+
+def _category_filter_options(matches: list[tuple[InventoryItem, float]]) -> list[str]:
+    categories = {_category_label(item) for item, _ in matches}
+    return sorted(
+        categories,
+        key=lambda label: (label == _UNCATEGORIZED_LABEL, label.casefold(), label),
+    )
+
+
+def _filter_inventory_matches(
+    matches: list[tuple[InventoryItem, float]],
+    selected_categories: list[str] | tuple[str, ...],
+) -> list[tuple[InventoryItem, float]]:
+    if not selected_categories:
+        return matches
+    allowed = set(selected_categories)
+    return [
+        match
+        for match in matches
+        if _category_label(match[0]) in allowed
+    ]
+
+
 def _search_inventory(
     database: SQLiteInventoryCache,
     query: str,
@@ -332,10 +361,34 @@ def _render_inventory_tab(
         )
 
         page_size = SEARCH_PAGE_SIZE
-        all_matches = _search_inventory(database, query, show_all)
+        base_matches = _search_inventory(database, query, show_all)
+        search_scope = (query.strip(), show_all)
+        category_options = _category_filter_options(base_matches)
+        if st.session_state.get("results_search_scope") != search_scope:
+            st.session_state["results_search_scope"] = search_scope
+            st.session_state["results_category_filter"] = []
+        else:
+            current_categories = st.session_state.get("results_category_filter", [])
+            st.session_state["results_category_filter"] = [
+                category
+                for category in current_categories
+                if category in category_options
+            ]
+
+        selected_categories: list[str] = []
+        if base_matches:
+            selected_categories = st.multiselect(
+                "Lọc theo danh mục",
+                options=category_options,
+                placeholder="Tất cả danh mục",
+                key="results_category_filter",
+            )
+
+        all_matches = _filter_inventory_matches(base_matches, selected_categories)
+        base_total = len(base_matches)
         total = len(all_matches)
         pages = max(1, (total + page_size - 1) // page_size)
-        results_filter = (query.strip(), show_all)
+        results_filter = (query.strip(), show_all, tuple(selected_categories))
         if st.session_state.get("results_filter") != results_filter:
             st.session_state["results_filter"] = results_filter
             st.session_state["results_page"] = 1
@@ -363,13 +416,18 @@ def _render_inventory_tab(
             page = 1
         start = (int(page) - 1) * page_size
         page_matches = all_matches[start : start + page_size]
+        filter_suffix = (
+            f" (đang lọc từ {base_total:,} kết quả)"
+            if selected_categories
+            else ""
+        )
         if show_all:
             st.caption(
-                f"Tổng kho: {total:,} mã hàng · Trang {int(page)}/{pages} · {SEARCH_PAGE_SIZE} mã/trang."
+                f"Tổng kho: {total:,} mã hàng{filter_suffix} · Trang {int(page)}/{pages} · {SEARCH_PAGE_SIZE} mã/trang."
             )
         elif query.strip():
             st.caption(
-                f"Tìm thấy {total:,} mặt hàng phù hợp với “{query}” · Trang {int(page)}/{pages}."
+                f"Tìm thấy {total:,} mặt hàng phù hợp với “{query}”{filter_suffix} · Trang {int(page)}/{pages}."
             )
 
         if page_matches:
@@ -393,6 +451,8 @@ def _render_inventory_tab(
                         sale_price = f"{_format_vnd(item.sale_price)} đ" if item.sale_price else "Chưa thiết lập"
                         summary.append(f"Giá bán: {sale_price}")
                         st.caption(" · ".join(summary))
+                        if item.category:
+                            st.caption(f"Danh mục: {item.category}")
                         if item.manufacturer:
                             st.caption(f"Nhà sản xuất: {item.manufacturer}")
                         if item.location:

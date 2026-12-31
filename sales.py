@@ -28,6 +28,7 @@ class SaleLineRequest:
     sku: str
     quantity: int
     unit_price_vnd: int
+    item_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,7 @@ class SQLiteSalesRepository:
                 CREATE TABLE IF NOT EXISTS sale_lines (
                     sale_id TEXT NOT NULL,
                     sku TEXT NOT NULL,
+                    item_name TEXT NOT NULL DEFAULT '',
                     quantity INTEGER NOT NULL CHECK (quantity > 0),
                     unit_price_vnd INTEGER NOT NULL CHECK (unit_price_vnd >= 0),
                     unit_cost_snapshot_vnd INTEGER NOT NULL CHECK (unit_cost_snapshot_vnd >= 0),
@@ -124,6 +126,16 @@ class SQLiteSalesRepository:
                 )
                 """
             )
+            sale_line_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(sale_lines)").fetchall()
+            }
+            if "item_name" not in sale_line_columns:
+                connection.execute(
+                    """
+                    ALTER TABLE sale_lines
+                    ADD COLUMN item_name TEXT NOT NULL DEFAULT ''
+                    """
+                )
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS stock_movements (
@@ -351,13 +363,14 @@ class SQLiteSalesRepository:
                 connection.execute(
                     """
                     INSERT INTO sale_lines (
-                        sale_id, sku, quantity, unit_price_vnd,
+                        sale_id, sku, item_name, quantity, unit_price_vnd,
                         unit_cost_snapshot_vnd, line_total_vnd
-                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         sale_id,
                         line.sku,
+                        line.item_name.strip(),
                         line.quantity,
                         line.unit_price_vnd,
                         unit_cost,
@@ -468,7 +481,7 @@ class SQLiteSalesRepository:
                 row["sku"]: row
                 for row in connection.execute(
                     """
-                    SELECT sku, quantity, unit_cost_snapshot_vnd
+                    SELECT sku, item_name, quantity, unit_cost_snapshot_vnd
                     FROM sale_lines
                     WHERE sale_id = ?
                     """,
@@ -486,7 +499,7 @@ class SQLiteSalesRepository:
                 ):
                     raise ValueError("Khách hàng không tồn tại hoặc đã ngừng hoạt động.")
 
-            prepared_lines: list[tuple[SaleLineRequest, int, int]] = []
+            prepared_lines: list[tuple[SaleLineRequest, str, int, int]] = []
             subtotal = 0
             for line in lines:
                 item = connection.execute(
@@ -509,9 +522,16 @@ class SQLiteSalesRepository:
                     if old_line
                     else int(round(item["purchase_price"]))
                 )
+                requested_name = line.item_name.strip()
+                preserved_name = (
+                    str(old_line["item_name"] or "")
+                    if old_line is not None
+                    else ""
+                )
+                item_name = requested_name if requested_name else preserved_name
                 line_total = line.quantity * line.unit_price_vnd
                 subtotal += line_total
-                prepared_lines.append((line, unit_cost, line_total))
+                prepared_lines.append((line, item_name, unit_cost, line_total))
 
             discount = int(sale["discount_vnd"])
             if subtotal < discount:
@@ -528,7 +548,7 @@ class SQLiteSalesRepository:
                     (customer_id, customer_name, self._now()),
                 )
 
-            new_quantities = {line.sku: line.quantity for line, _, _ in prepared_lines}
+            new_quantities = {line.sku: line.quantity for line, _, _, _ in prepared_lines}
             edited_at = self._now()
             for sku in old_lines.keys() | new_quantities.keys():
                 old_quantity = (
@@ -571,20 +591,21 @@ class SQLiteSalesRepository:
             connection.executemany(
                 """
                 INSERT INTO sale_lines (
-                    sale_id, sku, quantity, unit_price_vnd,
+                    sale_id, sku, item_name, quantity, unit_price_vnd,
                     unit_cost_snapshot_vnd, line_total_vnd
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
                         sale_id,
                         line.sku,
+                        item_name,
                         line.quantity,
                         line.unit_price_vnd,
                         unit_cost,
                         line_total,
                     )
-                    for line, unit_cost, line_total in prepared_lines
+                    for line, item_name, unit_cost, line_total in prepared_lines
                 ],
             )
             connection.execute(
@@ -754,7 +775,9 @@ class SQLiteSalesRepository:
         with self._connect() as connection:
             rows = connection.execute(
                 """
-                SELECT sl.sku, COALESCE(i.name, sl.sku) AS name, sl.quantity,
+                SELECT sl.sku,
+                    COALESCE(NULLIF(TRIM(sl.item_name), ''), i.name, sl.sku) AS name,
+                    sl.quantity,
                     sl.unit_price_vnd, sl.unit_cost_snapshot_vnd, sl.line_total_vnd
                 FROM sale_lines AS sl
                 LEFT JOIN inventory AS i ON i.sku = sl.sku

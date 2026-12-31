@@ -1,12 +1,16 @@
 import os
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from streamlit.testing.v1 import AppTest
 
 from inventory import InventoryItem, SQLiteInventoryCache
 from sales import SQLiteSalesRepository
+from ui.constants import TIMEZONE_NAME
+from ui.inventory_tab import _category_filter_options, _filter_inventory_matches
 
 
 class SearchUITests(unittest.TestCase):
@@ -313,6 +317,11 @@ class SearchUITests(unittest.TestCase):
                     "HÓA ĐƠN TẠM TÍNH",
                     [element.value for element in app.subheader],
                 )
+                expected_date = datetime.now(ZoneInfo(TIMEZONE_NAME)).strftime("%d/%m/%Y")
+                self.assertIn(
+                    f"Ngày: {expected_date}",
+                    [element.value for element in app.caption],
+                )
                 visible_captions = [element.value for element in app.caption]
                 visible_markdown = [element.value for element in app.markdown]
                 for label in ("**Tên hàng**", "**SL**", "**Thành tiền**"):
@@ -392,6 +401,11 @@ class SearchUITests(unittest.TestCase):
                     "HÓA ĐƠN TẠM TÍNH",
                     [element.value for element in app.subheader],
                 )
+                expected_date = datetime.now(ZoneInfo(TIMEZONE_NAME)).strftime("%d/%m/%Y")
+                self.assertIn(
+                    f"Ngày: {expected_date}",
+                    [element.value for element in app.caption],
+                )
                 next(
                     element
                     for element in app.text_input
@@ -426,6 +440,364 @@ class SearchUITests(unittest.TestCase):
                 self.assertEqual(
                     SQLiteInventoryCache(database_path).get("SKU-C").sale_price,
                     15_000,
+                )
+            finally:
+                if previous_database_path is None:
+                    os.environ.pop("INVENTORY_SQLITE_PATH", None)
+                else:
+                    os.environ["INVENTORY_SQLITE_PATH"] = previous_database_path
+
+    def test_category_filter_helpers_sort_and_handle_uncategorized(self) -> None:
+        matches = [
+            (InventoryItem(sku="SKU-1", name="Lọc gió", category="Lọc"), 100.0),
+            (InventoryItem(sku="SKU-2", name="Phụ tùng lẻ", category="  "), 90.0),
+            (InventoryItem(sku="SKU-3", name="Má phanh", category="đèn"), 80.0),
+            (InventoryItem(sku="SKU-4", name="Bóng đèn", category="Đèn"), 70.0),
+        ]
+
+        options = _category_filter_options(matches)
+        self.assertEqual(options, ["Lọc", "Đèn", "đèn", "Chưa phân loại"])
+        self.assertEqual(
+            [item.sku for item, _ in _filter_inventory_matches(matches, [])],
+            ["SKU-1", "SKU-2", "SKU-3", "SKU-4"],
+        )
+        self.assertEqual(
+            [item.sku for item, _ in _filter_inventory_matches(matches, ["Lọc", "Chưa phân loại"])],
+            ["SKU-1", "SKU-2"],
+        )
+
+    def test_search_results_can_be_filtered_by_category_and_resets_on_new_query(
+        self,
+    ) -> None:
+        previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            items = [
+                InventoryItem(
+                    sku=f"FLT-BRK-{index:02}",
+                    name=f"Phụ tùng phanh {index}",
+                    category="Phanh",
+                )
+                for index in range(26)
+            ] + [
+                InventoryItem(
+                    sku="FLT-OIL-01",
+                    name="Phụ tùng lọc dầu",
+                    category="Lọc",
+                ),
+                InventoryItem(
+                    sku="FLT-NONE-01",
+                    name="Phụ tùng chưa phân loại",
+                    category="",
+                ),
+                InventoryItem(
+                    sku="OTHER-LIGHT-01",
+                    name="Bóng đèn pha",
+                    category="Đèn",
+                ),
+            ]
+            SQLiteInventoryCache(database_path).replace_all(items)
+            os.environ["INVENTORY_SQLITE_PATH"] = str(database_path)
+            app_path = Path(__file__).resolve().parents[1] / "app.py"
+            try:
+                app = AppTest.from_file(str(app_path), default_timeout=30).run()
+                self.assertEqual(app.multiselect, [])
+
+                next(
+                    element
+                    for element in app.text_input
+                    if element.label == "Tìm mặt hàng"
+                ).set_value("Phụ tùng")
+                app.run()
+
+                category_filter = next(
+                    element
+                    for element in app.multiselect
+                    if element.key == "results_category_filter"
+                )
+                self.assertEqual(
+                    category_filter.options,
+                    ["Lọc", "Phanh", "Chưa phân loại"],
+                )
+
+                # Move to page 2, then filter to a single category to ensure page resets to 1.
+                next(
+                    element
+                    for element in app.number_input
+                    if element.key == "results_page"
+                ).set_value(2)
+                app.run()
+                self.assertEqual(app.session_state["results_page"], 2)
+
+                next(
+                    element
+                    for element in app.multiselect
+                    if element.key == "results_category_filter"
+                ).set_value(["Lọc"])
+                app.run()
+
+                self.assertFalse(app.exception)
+                self.assertEqual(app.session_state["results_page"], 1)
+                self.assertTrue(
+                    any(
+                        "Tìm thấy 1 mặt hàng phù hợp với “Phụ tùng” (đang lọc từ 28 kết quả)" in element.value
+                        for element in app.caption
+                    )
+                )
+                self.assertIn(
+                    "Danh mục: Lọc",
+                    [element.value for element in app.caption],
+                )
+                self.assertIn(
+                    "add_search_result_FLT-OIL-01",
+                    [element.key for element in app.button],
+                )
+                self.assertNotIn(
+                    "add_search_result_FLT-BRK-00",
+                    [element.key for element in app.button],
+                )
+
+                # Filter uncategorized items explicitly.
+                next(
+                    element
+                    for element in app.multiselect
+                    if element.key == "results_category_filter"
+                ).set_value(["Chưa phân loại"])
+                app.run()
+                self.assertIn(
+                    "add_search_result_FLT-NONE-01",
+                    [element.key for element in app.button],
+                )
+
+                # Changing query clears the stale category selection without raising.
+                next(
+                    element
+                    for element in app.text_input
+                    if element.label == "Tìm mặt hàng"
+                ).set_value("OTHER-LIGHT-01")
+                app.run()
+                self.assertFalse(app.exception)
+                self.assertEqual(app.session_state["results_category_filter"], [])
+                self.assertIn(
+                    "add_search_result_OTHER-LIGHT-01",
+                    [element.key for element in app.button],
+                )
+            finally:
+                if previous_database_path is None:
+                    os.environ.pop("INVENTORY_SQLITE_PATH", None)
+                else:
+                    os.environ["INVENTORY_SQLITE_PATH"] = previous_database_path
+
+    def test_provisional_invoice_allows_per_order_item_name_edit_and_draft_restore(
+        self,
+    ) -> None:
+        previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            SQLiteInventoryCache(database_path).create(
+                InventoryItem(
+                    sku="SKU-NAME",
+                    name="Tên gốc trong kho",
+                    quantity=5,
+                    purchase_price=10_000,
+                    sale_price=20_000,
+                )
+            )
+            os.environ["INVENTORY_SQLITE_PATH"] = str(database_path)
+            app_path = Path(__file__).resolve().parents[1] / "app.py"
+            try:
+                app = AppTest.from_file(str(app_path), default_timeout=30).run()
+                next(
+                    element
+                    for element in app.text_input
+                    if element.label == "Tìm mặt hàng"
+                ).set_value("SKU-NAME")
+                app.run()
+                next(
+                    element
+                    for element in app.button
+                    if element.key == "add_search_result_SKU-NAME"
+                ).click()
+                app.run()
+
+                # Clearing item name disables submission and shows an error.
+                next(
+                    element
+                    for element in app.text_input
+                    if element.key == "sale_name_SKU-NAME"
+                ).set_value("   ")
+                app.run()
+                self.assertTrue(
+                    any("Tên hàng không được để trống." in element.value for element in app.error)
+                )
+                self.assertTrue(
+                    next(
+                        element
+                        for element in app.button
+                        if element.key == "submit_provisional_invoice"
+                    ).disabled
+                )
+
+                # Edit item name for this order, save draft, restore draft, and submit.
+                next(
+                    element
+                    for element in app.text_input
+                    if element.key == "sale_name_SKU-NAME"
+                ).set_value("Tên riêng trên đơn này")
+                app.run()
+                next(
+                    element
+                    for element in app.button
+                    if element.key == "save_provisional_sale_draft"
+                ).click()
+                app.run()
+                draft_id = next(iter(app.session_state["sale_saved_drafts"]))
+                next(
+                    element
+                    for element in app.button
+                    if element.key == f"continue_sale_draft_{draft_id}"
+                ).click()
+                app.run()
+                self.assertEqual(
+                    app.session_state["sale_name_SKU-NAME"],
+                    "Tên riêng trên đơn này",
+                )
+
+                next(
+                    element
+                    for element in app.button
+                    if element.key == "submit_provisional_invoice"
+                ).click()
+                app.run()
+
+                self.assertFalse(app.exception)
+                # Inventory name must remain untouched.
+                self.assertEqual(
+                    SQLiteInventoryCache(database_path).get("SKU-NAME").name,
+                    "Tên gốc trong kho",
+                )
+                sales = SQLiteSalesRepository(database_path)
+                sale_id = sales.list_sales()[0].sale_id
+                self.assertEqual(
+                    sales.sale_lines(sale_id)[0].name,
+                    "Tên riêng trên đơn này",
+                )
+            finally:
+                if previous_database_path is None:
+                    os.environ.pop("INVENTORY_SQLITE_PATH", None)
+                else:
+                    os.environ["INVENTORY_SQLITE_PATH"] = previous_database_path
+
+    def test_provisional_invoice_hides_print_button_and_allows_editable_customer(
+        self,
+    ) -> None:
+        previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            SQLiteInventoryCache(database_path).create(
+                InventoryItem(
+                    sku="SKU-CUST",
+                    name="Phụ tùng khách",
+                    quantity=5,
+                    purchase_price=10_000,
+                    sale_price=20_000,
+                )
+            )
+            sales = SQLiteSalesRepository(database_path)
+            existing = sales.create_customer("Anh Hùng")
+            os.environ["INVENTORY_SQLITE_PATH"] = str(database_path)
+            app_path = Path(__file__).resolve().parents[1] / "app.py"
+            try:
+                app = AppTest.from_file(str(app_path), default_timeout=30).run()
+                next(
+                    element
+                    for element in app.text_input
+                    if element.label == "Tìm mặt hàng"
+                ).set_value("SKU-CUST")
+                app.run()
+                next(
+                    element
+                    for element in app.button
+                    if element.key == "add_search_result_SKU-CUST"
+                ).click()
+                app.run()
+
+                # Print button is hidden.
+                self.assertEqual(app.get("html"), [])
+
+                # Customer field defaults to editable "Khách lẻ".
+                customer_input = next(
+                    element
+                    for element in app.text_input
+                    if element.key == "sale_customer_name_input"
+                )
+                self.assertEqual(customer_input.value, "Khách lẻ")
+
+                # Leaving "Khách lẻ" does not create a customer record.
+                next(
+                    element
+                    for element in app.button
+                    if element.key == "submit_provisional_invoice"
+                ).click()
+                app.run()
+                first_sale = sales.list_sales()[0]
+                self.assertEqual(first_sale.customer_name, "Khách lẻ")
+                self.assertEqual([c.name for c in sales.list_customers()], ["Anh Hùng"])
+
+                # Typing an existing customer name (case-insensitive) reuses that customer.
+                next(
+                    element
+                    for element in app.button
+                    if element.key == "add_search_result_SKU-CUST"
+                ).click()
+                app.run()
+                next(
+                    element
+                    for element in app.text_input
+                    if element.key == "sale_customer_name_input"
+                ).set_value("anh hùng")
+                app.run()
+                next(
+                    element
+                    for element in app.button
+                    if element.key == "submit_provisional_invoice"
+                ).click()
+                app.run()
+                second_sale = next(
+                    sale for sale in sales.list_sales() if sale.sale_id != first_sale.sale_id
+                )
+                self.assertEqual(second_sale.customer_id, existing.customer_id)
+                self.assertEqual([c.name for c in sales.list_customers()], ["Anh Hùng"])
+
+                # Typing a new customer name creates that customer with the sale.
+                next(
+                    element
+                    for element in app.button
+                    if element.key == "add_search_result_SKU-CUST"
+                ).click()
+                app.run()
+                next(
+                    element
+                    for element in app.text_input
+                    if element.key == "sale_customer_name_input"
+                ).set_value("Chị Lan")
+                app.run()
+                next(
+                    element
+                    for element in app.button
+                    if element.key == "submit_provisional_invoice"
+                ).click()
+                app.run()
+                self.assertFalse(app.exception)
+                third_sale = next(
+                    sale
+                    for sale in sales.list_sales()
+                    if sale.sale_id not in {first_sale.sale_id, second_sale.sale_id}
+                )
+                self.assertEqual(third_sale.customer_name, "Chị Lan")
+                self.assertEqual(
+                    sorted(c.name for c in sales.list_customers()),
+                    ["Anh Hùng", "Chị Lan"],
                 )
             finally:
                 if previous_database_path is None:

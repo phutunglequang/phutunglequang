@@ -168,8 +168,7 @@ def _render_sale_editor(
 
     st.markdown("**Chỉnh sửa chi tiết đơn hàng**")
     for line in lines:
-        item = item_by_sku.get(line.sku)
-        name = item.name if item else line.name
+        name = line.name
         st.markdown(f"**{name}** · {line.sku}")
         quantity_column, price_column, remove_column = st.columns([1, 2, 1])
         quantity_key = f"sale_edit_quantity_{sale_id}_{line.sku}"
