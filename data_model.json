@@ -127,7 +127,7 @@
     },
     "sales": {
       "phase_status": "implemented_phase_1",
-      "implemented_statuses": ["completed"],
+      "implemented_statuses": ["completed", "cancelled"],
       "sqlite_table": "sales",
       "firestore_collection": "sales",
       "primary_key": ["sale_id"],
@@ -165,7 +165,7 @@
     },
     "stock_movements": {
       "phase_status": "implemented_phase_1_cli_streamlit_intake_and_sales",
-      "implemented_types": ["receipt", "sale", "sale_edit"],
+      "implemented_types": ["receipt", "sale", "sale_edit", "return"],
       "sqlite_table": "stock_movements",
       "firestore_collection": "stock_movements",
       "primary_key": ["movement_id"],

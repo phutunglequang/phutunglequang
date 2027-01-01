@@ -644,6 +644,81 @@ class SQLiteSalesRepository:
             if cursor.rowcount != 1:
                 raise ValueError("Không tìm thấy đơn hàng đã hoàn tất.")
 
+    def delete_sale(
+        self,
+        sale_id: str,
+        created_by: str = "local-operator",
+    ) -> None:
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            sale = connection.execute(
+                """
+                SELECT sale_id
+                FROM sales
+                WHERE sale_id = ? AND status = 'completed'
+                """,
+                (sale_id,),
+            ).fetchone()
+            if sale is None:
+                raise ValueError("Không tìm thấy đơn hàng đã hoàn tất để xóa.")
+
+            lines = connection.execute(
+                """
+                SELECT sku, quantity
+                FROM sale_lines
+                WHERE sale_id = ?
+                """,
+                (sale_id,),
+            ).fetchall()
+
+            cancelled_at = self._now()
+            for line in lines:
+                sku = str(line["sku"])
+                quantity = int(line["quantity"])
+                cursor = connection.execute(
+                    """
+                    UPDATE inventory
+                    SET quantity = quantity + ?, updated_at = ?
+                    WHERE sku = ?
+                    """,
+                    (quantity, cancelled_at, sku),
+                )
+                if cursor.rowcount != 1:
+                    raise ValueError(
+                        f"Không tìm thấy mã hàng {sku} để hoàn lại tồn kho."
+                    )
+                connection.execute(
+                    """
+                    INSERT INTO stock_movements (
+                        movement_id, sku, type, quantity_delta, reference_id,
+                        created_by, created_at
+                    ) VALUES (?, ?, 'return', ?, ?, ?, ?)
+                    """,
+                    (
+                        str(uuid.uuid4()),
+                        sku,
+                        quantity,
+                        sale_id,
+                        created_by,
+                        cancelled_at,
+                    ),
+                )
+
+            connection.execute(
+                """
+                UPDATE sales
+                SET status = 'cancelled'
+                WHERE sale_id = ? AND status = 'completed'
+                """,
+                (sale_id,),
+            )
+            connection.commit()
+        finally:
+            if connection.in_transaction:
+                connection.rollback()
+            connection.close()
+
     def monthly_totals(
         self,
         start: str,

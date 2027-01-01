@@ -253,6 +253,96 @@ class SalesUITests(unittest.TestCase):
                 else:
                     os.environ["INVENTORY_SQLITE_PATH"] = previous_database_path
 
+    def test_history_highlights_unpaid_and_deletes_sale_restoring_stock(self) -> None:
+        previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            inventory = SQLiteInventoryCache(database_path)
+            inventory.create(
+                InventoryItem(
+                    sku="SKU-DEL",
+                    name="Mặt hàng xóa đơn",
+                    quantity=5,
+                    purchase_price=10_000,
+                    sale_price=15_000,
+                )
+            )
+            sales = SQLiteSalesRepository(database_path)
+            unpaid_id = sales.create_sale(
+                [SaleLineRequest("SKU-DEL", quantity=2, unit_price_vnd=15_000)],
+                customer_id=None,
+                idempotency_key="sale-ui-delete-unpaid",
+                payment_status="unpaid",
+            )
+            self.assertEqual(inventory.get("SKU-DEL").quantity, 3)
+            os.environ["INVENTORY_SQLITE_PATH"] = str(database_path)
+            app_path = Path(__file__).resolve().parents[1] / "app.py"
+            try:
+                app = AppTest.from_file(str(app_path), default_timeout=30).run()
+                app.session_state["main_tabs"] = "Lịch sử bán"
+                app.run()
+
+                # Unpaid expander receives the light-red styling CSS marker.
+                self.assertTrue(
+                    any(
+                        "history_sale_unpaid_" in element.value
+                        for element in app.markdown
+                    )
+                )
+
+                # Open editor and verify delete button sits alongside save and cancel.
+                next(
+                    element
+                    for element in app.button
+                    if element.key == f"edit_sale_{unpaid_id}"
+                ).click()
+                app.run()
+                button_keys = [element.key for element in app.button]
+                self.assertIn(f"save_sale_edit_{unpaid_id}", button_keys)
+                self.assertIn(f"cancel_sale_edit_{unpaid_id}", button_keys)
+                self.assertIn(f"request_delete_sale_{unpaid_id}", button_keys)
+
+                # Request delete, abort once, then request delete and confirm.
+                next(
+                    element
+                    for element in app.button
+                    if element.key == f"request_delete_sale_{unpaid_id}"
+                ).click()
+                app.run()
+                next(
+                    element
+                    for element in app.button
+                    if element.key == f"abort_delete_sale_{unpaid_id}"
+                ).click()
+                app.run()
+                self.assertEqual(len(sales.list_sales()), 1)
+
+                next(
+                    element
+                    for element in app.button
+                    if element.key == f"request_delete_sale_{unpaid_id}"
+                ).click()
+                app.run()
+                next(
+                    element
+                    for element in app.button
+                    if element.key == f"confirm_delete_sale_{unpaid_id}"
+                ).click()
+                app.run()
+
+                self.assertFalse(app.exception)
+                self.assertEqual(sales.list_sales(), [])
+                self.assertEqual(inventory.get("SKU-DEL").quantity, 5)
+                self.assertTrue(
+                    any("Đã xóa đơn" in element.value for element in app.success)
+                )
+            finally:
+                gc.collect()
+                if previous_database_path is None:
+                    os.environ.pop("INVENTORY_SQLITE_PATH", None)
+                else:
+                    os.environ["INVENTORY_SQLITE_PATH"] = previous_database_path
+
     def test_run_backup_script_handles_success_failure_missing_and_timeout(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             scripts_dir = Path(directory) / "scripts"

@@ -450,9 +450,7 @@ def _render_inventory_tab(
                         summary.append(f"Tồn: {item.quantity} {item.unit}")
                         sale_price = f"{_format_vnd(item.sale_price)} đ" if item.sale_price else "Chưa thiết lập"
                         summary.append(f"Giá bán: {sale_price}")
-                        st.caption(" · ".join(summary))
-                        if item.category:
-                            st.caption(f"Danh mục: {item.category}")
+                        st.markdown(f"**{' · '.join(summary)}**")
                         if item.manufacturer:
                             st.caption(f"Nhà sản xuất: {item.manufacturer}")
                         if item.location:

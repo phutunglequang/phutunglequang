@@ -500,6 +500,54 @@ class SalesRepositoryTests(unittest.TestCase):
             self.assertEqual(lines[0].name, "Tên trong kho")
             gc.collect()
 
+    def test_delete_sale_restores_stock_records_return_movement_and_hides_order(self) -> None:
+        sale_id = self.sales.create_sale(
+            [
+                SaleLineRequest("SKU-A", quantity=2, unit_price_vnd=100),
+                SaleLineRequest("SKU-B", quantity=1, unit_price_vnd=60),
+            ],
+            customer_id=None,
+            idempotency_key="sale-to-delete",
+        )
+        self.assertEqual(self.inventory.get("SKU-A").quantity, 3)
+        self.assertEqual(self.inventory.get("SKU-B").quantity, 0)
+
+        self.sales.delete_sale(sale_id)
+
+        self.assertEqual(self.inventory.get("SKU-A").quantity, 5)
+        self.assertEqual(self.inventory.get("SKU-B").quantity, 1)
+        self.assertEqual(self.sales.list_sales(), [])
+        self.assertEqual(
+            self.sales.monthly_totals(
+                "2000-01-01T00:00:00+00:00",
+                "2100-01-01T00:00:00+00:00",
+            ),
+            (0, 0),
+        )
+        with sqlite3.connect(self.database_path) as connection:
+            status = connection.execute(
+                "SELECT status FROM sales WHERE sale_id = ?",
+                (sale_id,),
+            ).fetchone()[0]
+            returns = connection.execute(
+                """
+                SELECT sku, quantity_delta, type, reference_id
+                FROM stock_movements
+                WHERE type = 'return'
+                ORDER BY sku
+                """
+            ).fetchall()
+        self.assertEqual(status, "cancelled")
+        self.assertEqual(
+            returns,
+            [
+                ("SKU-A", 2, "return", sale_id),
+                ("SKU-B", 1, "return", sale_id),
+            ],
+        )
+        with self.assertRaisesRegex(ValueError, "Không tìm thấy đơn hàng"):
+            self.sales.delete_sale(sale_id)
+
 
 if __name__ == "__main__":
     unittest.main()

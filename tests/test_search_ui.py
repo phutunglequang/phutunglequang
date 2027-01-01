@@ -544,9 +544,15 @@ class SearchUITests(unittest.TestCase):
                         for element in app.caption
                     )
                 )
-                self.assertIn(
+                self.assertNotIn(
                     "Danh mục: Lọc",
                     [element.value for element in app.caption],
+                )
+                self.assertTrue(
+                    any(
+                        "**FLT-OIL-01 · Tồn: 0 cái · Giá bán: Chưa thiết lập**" == element.value
+                        for element in app.markdown
+                    )
                 )
                 self.assertIn(
                     "add_search_result_FLT-OIL-01",
