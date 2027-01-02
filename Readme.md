@@ -5,14 +5,14 @@
 ## Chức năng
 
 - Tìm gần đúng theo mã hàng, tên, danh mục, nơi nhập, nhà sản xuất và vị trí kho.
-- Bật “Xem toàn bộ kho” để duyệt tất cả mã hàng, tối đa 25 mã mỗi trang.
+- Bật “Xem toàn bộ kho” để duyệt tất cả mã hàng; có thể lọc theo danh mục và chọn 25, 50, 100, 200 mã hoặc tất cả mã trên mỗi trang.
 - Kết quả tìm kiếm/danh sách kho hiển thị giá bán; “Chỉnh sửa mặt hàng” mở biểu mẫu sửa và “Xem chi tiết” mở thông tin đầy đủ ngay dưới dòng được chọn. Mỗi lần chỉ mở một mặt hàng; chọn mã khác sẽ thay panel đang mở.
 - Giá nhập và giá bán dùng dấu cách phân cách hàng nghìn ở danh sách, chi tiết và biểu mẫu, ví dụ `1 234 000 đ`.
 - Có thể tải ảnh JPG, PNG hoặc WebP (tối đa 10 MB) cho từng mã hàng khi thêm/sửa; ảnh hiện ở danh sách và chi tiết. Ảnh lưu cục bộ trong thư mục được cấu hình bởi `product_images_dir` (mặc định `data/product_images/`, hoặc cạnh file SQLite nếu để trống `""`), không tải lên Google Sheets. Mặt hàng hiện có cần được tải ảnh lên thủ công.
 - Mỗi mã hàng có cờ **Hóa Đơn** dạng boolean (Có/Không), mặc định Không; trường này dùng được trong biểu mẫu, nhập hàng và export.
 - Thêm, sửa, xóa hàng; xem tồn kho, đơn vị, vị trí và giá. Mặt hàng đã có lịch sử giao dịch được ẩn khỏi kho thay vì xóa vật lý để giữ nguyên lịch sử bán, nhập và biến động kho.
 - Quản lý danh sách khách hàng thân thiết, tạo đơn bán và xem lịch sử bán hàng.
-- Khi xác nhận đơn, tồn kho được trừ, doanh thu và biến động kho được ghi trong cùng một transaction SQLite. Dashboard cho phép chọn tháng để xem doanh thu, lợi nhuận và biểu đồ doanh thu theo ngày; tổng số mã hàng luôn hiển thị, còn tổng tiền vốn tồn kho ẩn mặc định và có thể bật bằng checkbox.
+- Khi xác nhận đơn, tồn kho được trừ, doanh thu và biến động kho được ghi trong cùng một transaction SQLite. Dashboard cho phép chọn tháng để xem doanh thu, lợi nhuận và biểu đồ doanh thu theo ngày; tổng số mã hàng luôn hiển thị, còn tổng tiền vốn tồn kho ẩn mặc định và có thể bật bằng checkbox. Có thể chọn năm để tải sổ chi tiết doanh thu theo sheet S1a trong mẫu `docs/SO_SACH_THEO_TT_152.xlsx`, gồm ngày bán, diễn giải hàng hóa, tổng tiền và hình thức thanh toán.
 - Lợi nhuận được tính bằng giá bán trừ giá nhập đã chụp tại thời điểm bán; đây là lãi gộp, chưa trừ chi phí vận hành/thuế. Đơn bán ở phase hiện tại được ghi nhận hoàn tất ngay, chưa hỗ trợ hủy hoặc hoàn đơn.
 - Lưu dữ liệu bền vững trong SQLite local.
 

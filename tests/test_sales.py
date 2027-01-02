@@ -109,6 +109,40 @@ class SalesRepositoryTests(unittest.TestCase):
             [newer_sale_id, older_sale_id],
         )
 
+    def test_list_sales_can_filter_a_complete_date_range_without_a_limit(self) -> None:
+        may_sale_id = self.sales.create_sale(
+            [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)],
+            customer_id=None,
+            idempotency_key="sale-may-range",
+        )
+        self.sales.update_sale(
+            may_sale_id,
+            [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)],
+            customer_id=None,
+            payment_method="cash",
+            sale_date=date(2024, 5, 15),
+        )
+        june_sale_id = self.sales.create_sale(
+            [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)],
+            customer_id=None,
+            idempotency_key="sale-june-range",
+        )
+        self.sales.update_sale(
+            june_sale_id,
+            [SaleLineRequest("SKU-A", quantity=1, unit_price_vnd=100)],
+            customer_id=None,
+            payment_method="cash",
+            sale_date=date(2024, 6, 1),
+        )
+
+        records = self.sales.list_sales(
+            limit=None,
+            start="2024-05-01T00:00:00+07:00",
+            end="2024-06-01T00:00:00+07:00",
+        )
+
+        self.assertEqual([sale.sale_id for sale in records], [may_sale_id])
+
     def test_insufficient_stock_rolls_back_order_and_all_stock_changes(self) -> None:
         with self.assertRaisesRegex(ValueError, "chỉ còn 1"):
             self.sales.create_sale(

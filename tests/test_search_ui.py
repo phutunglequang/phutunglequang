@@ -30,10 +30,17 @@ class SearchUITests(unittest.TestCase):
             app_path = Path(__file__).resolve().parents[1] / "app.py"
             try:
                 app = AppTest.from_file(str(app_path), default_timeout=30).run()
+                self.assertIn("Tìm hàng", [element.value for element in app.subheader])
+                self.assertIn("Hàng hóa", [element.label for element in app.text_input])
+                self.assertIn("Danh mục", [element.label for element in app.multiselect])
+                self.assertIn(
+                    "Số dòng / trang",
+                    [element.label for element in app.selectbox],
+                )
                 next(
                     element
                     for element in app.text_input
-                    if element.label == "Tìm mặt hàng"
+                    if element.label == "Hàng hóa"
                 ).set_value("SKU-DRAFT")
                 app.run()
                 next(
@@ -83,7 +90,7 @@ class SearchUITests(unittest.TestCase):
                 next(
                     element
                     for element in app.text_input
-                    if element.label == "Tìm mặt hàng"
+                    if element.label == "Hàng hóa"
                 ).set_value("SKU-OLD")
                 app.run()
                 next(
@@ -128,7 +135,7 @@ class SearchUITests(unittest.TestCase):
                 next(
                     element
                     for element in app.text_input
-                    if element.label == "Tìm mặt hàng"
+                    if element.label == "Hàng hóa"
                 ).set_value("PAGINATION")
                 app.run()
 
@@ -141,6 +148,16 @@ class SearchUITests(unittest.TestCase):
                 self.assertEqual(
                     {element.label for element in page_selectors},
                     {"Trang kết quả (1/12)"},
+                )
+                page_size_selector = next(
+                    element
+                    for element in app.selectbox
+                    if element.key == "results_page_size"
+                )
+                self.assertEqual(page_size_selector.value, "25")
+                self.assertEqual(
+                    page_size_selector.options,
+                    ["25", "50", "100", "200", "Tất cả"],
                 )
 
                 next(
@@ -162,6 +179,40 @@ class SearchUITests(unittest.TestCase):
 
                 next(
                     element
+                    for element in app.selectbox
+                    if element.key == "results_page_size"
+                ).set_value("50")
+                app.run()
+                self.assertEqual(app.session_state["results_page"], 1)
+                self.assertEqual(app.session_state["results_page_bottom"], 1)
+                self.assertEqual(
+                    {
+                        element.label
+                        for element in app.number_input
+                        if element.key in {"results_page", "results_page_bottom"}
+                    },
+                    {"Trang kết quả (1/6)"},
+                )
+
+                next(
+                    element
+                    for element in app.number_input
+                    if element.key == "results_page_bottom"
+                ).set_value(2)
+                app.run()
+                self.assertEqual(app.session_state["results_page"], 2)
+                self.assertEqual(app.session_state["results_page_bottom"], 2)
+                self.assertEqual(
+                    {
+                        element.label
+                        for element in app.number_input
+                        if element.key in {"results_page", "results_page_bottom"}
+                    },
+                    {"Trang kết quả (2/6)"},
+                )
+
+                next(
+                    element
                     for element in app.number_input
                     if element.key == "results_page"
                 ).set_value(1)
@@ -174,7 +225,20 @@ class SearchUITests(unittest.TestCase):
                         for element in app.number_input
                         if element.key in {"results_page", "results_page_bottom"}
                     },
-                    {"Trang kết quả (1/12)"},
+                    {"Trang kết quả (1/6)"},
+                )
+                next(
+                    element
+                    for element in app.selectbox
+                    if element.key == "results_page_size"
+                ).set_value("Tất cả")
+                app.run()
+                self.assertEqual(app.session_state["results_page"], 1)
+                self.assertFalse(
+                    any(
+                        element.key in {"results_page", "results_page_bottom"}
+                        for element in app.number_input
+                    )
                 )
                 self.assertFalse(app.exception)
             finally:
@@ -195,7 +259,7 @@ class SearchUITests(unittest.TestCase):
             try:
                 app = AppTest.from_file(str(app_path), default_timeout=30).run()
                 self.assertEqual(app.session_state["main_tabs"], "Tìm hàng")
-                self.assertIn("**Tìm mặt hàng**", [element.value for element in app.markdown])
+                self.assertIn("Tìm hàng", [element.value for element in app.subheader])
                 self.assertNotIn(
                     "HÓA ĐƠN TẠM TÍNH",
                     [element.value for element in app.subheader],
@@ -203,7 +267,7 @@ class SearchUITests(unittest.TestCase):
                 next(
                     element
                     for element in app.text_input
-                    if element.label == "Tìm mặt hàng"
+                    if element.label == "Hàng hóa"
                 ).set_value("SKU-EDIT")
                 app.run()
                 next(
@@ -280,7 +344,7 @@ class SearchUITests(unittest.TestCase):
                 next(
                     element
                     for element in app.text_input
-                    if element.label == "Tìm mặt hàng"
+                    if element.label == "Hàng hóa"
                 ).set_value("SKU-A")
                 app.run()
                 next(
@@ -289,6 +353,7 @@ class SearchUITests(unittest.TestCase):
                     if element.key == "add_search_result_SKU-A"
                 ).click()
                 app.run()
+                self.assertNotIn("sale_cart_notice", app.session_state)
                 next(
                     element
                     for element in app.button
@@ -299,7 +364,7 @@ class SearchUITests(unittest.TestCase):
                 next(
                     element
                     for element in app.text_input
-                    if element.label == "Tìm mặt hàng"
+                    if element.label == "Hàng hóa"
                 ).set_value("SKU-B")
                 app.run()
                 next(
@@ -387,7 +452,7 @@ class SearchUITests(unittest.TestCase):
                 next(
                     element
                     for element in app.text_input
-                    if element.label == "Tìm mặt hàng"
+                    if element.label == "Hàng hóa"
                 ).set_value("SKU-C")
                 app.run()
                 next(
@@ -501,12 +566,33 @@ class SearchUITests(unittest.TestCase):
             app_path = Path(__file__).resolve().parents[1] / "app.py"
             try:
                 app = AppTest.from_file(str(app_path), default_timeout=30).run()
-                self.assertEqual(app.multiselect, [])
+                category_filter = next(
+                    element
+                    for element in app.multiselect
+                    if element.key == "results_category_filter"
+                )
+                self.assertEqual(
+                    category_filter.options,
+                    ["Lọc", "Phanh", "Đèn", "Chưa phân loại"],
+                )
+                self.assertFalse(category_filter.disabled)
+                category_filter.set_value(["Đèn"])
+                app.run()
+                self.assertIn(
+                    "add_search_result_OTHER-LIGHT-01",
+                    [element.key for element in app.button],
+                )
+                next(
+                    element
+                    for element in app.multiselect
+                    if element.key == "results_category_filter"
+                ).set_value([])
+                app.run()
 
                 next(
                     element
                     for element in app.text_input
-                    if element.label == "Tìm mặt hàng"
+                    if element.label == "Hàng hóa"
                 ).set_value("Phụ tùng")
                 app.run()
 
@@ -517,7 +603,7 @@ class SearchUITests(unittest.TestCase):
                 )
                 self.assertEqual(
                     category_filter.options,
-                    ["Lọc", "Phanh", "Chưa phân loại"],
+                    ["Lọc", "Phanh", "Đèn", "Chưa phân loại"],
                 )
 
                 # Move to page 2, then filter to a single category to ensure page resets to 1.
@@ -579,7 +665,7 @@ class SearchUITests(unittest.TestCase):
                 next(
                     element
                     for element in app.text_input
-                    if element.label == "Tìm mặt hàng"
+                    if element.label == "Hàng hóa"
                 ).set_value("OTHER-LIGHT-01")
                 app.run()
                 self.assertFalse(app.exception)
@@ -616,7 +702,7 @@ class SearchUITests(unittest.TestCase):
                 next(
                     element
                     for element in app.text_input
-                    if element.label == "Tìm mặt hàng"
+                    if element.label == "Hàng hóa"
                 ).set_value("SKU-NAME")
                 app.run()
                 next(
@@ -718,7 +804,7 @@ class SearchUITests(unittest.TestCase):
                 next(
                     element
                     for element in app.text_input
-                    if element.label == "Tìm mặt hàng"
+                    if element.label == "Hàng hóa"
                 ).set_value("SKU-CUST")
                 app.run()
                 next(

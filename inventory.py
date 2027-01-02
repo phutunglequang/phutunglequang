@@ -240,6 +240,17 @@ class SQLiteInventoryCache:
             rows = connection.execute(query).fetchall()
         return [InventoryItem.from_mapping(dict(row)) for row in rows]
 
+    def list_categories(self) -> list[str]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT DISTINCT TRIM(COALESCE(category, '')) AS category
+                FROM inventory
+                WHERE archived = 0
+                """
+            ).fetchall()
+        return [str(row["category"]) for row in rows]
+
     def create(self, item: InventoryItem) -> None:
         values = asdict(item)
         columns = ", ".join(values)

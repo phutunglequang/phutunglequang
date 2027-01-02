@@ -39,7 +39,6 @@ def _add_sale_cart_item(item: InventoryItem) -> None:
         st.session_state[f"sale_name_{item.sku}"] = item.name
         st.session_state[quantity_key] = 1
         st.session_state[f"sale_price_{item.sku}"] = _format_vnd(item.sale_price)
-    st.session_state["sale_cart_notice"] = f"Đã thêm {item.name} vào đơn hàng."
 
 
 def _submit_sale(sales: SQLiteSalesRepository) -> None:
@@ -510,9 +509,6 @@ def _render_provisional_invoice(
                         width="stretch",
                         text_alignment="right" if label == "SL" else "left",
                     )
-
-        if notice := st.session_state.pop("sale_cart_notice", None):
-            st.toast(notice, duration=4)
 
         subtotal = 0
         with st.container(

@@ -2,11 +2,13 @@ import gc
 import os
 import tempfile
 import unittest
+from io import BytesIO
 from datetime import date, datetime
 from pathlib import Path
 from unittest import mock
 from zoneinfo import ZoneInfo
 
+from openpyxl import load_workbook
 from streamlit.testing.v1 import AppTest
 
 from inventory import InventoryItem, SQLiteInventoryCache
@@ -15,6 +17,86 @@ from ui import dashboard
 
 
 class SalesUITests(unittest.TestCase):
+    def test_tax_report_uses_s1a_template_and_includes_payment_method(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            inventory = SQLiteInventoryCache(database_path)
+            inventory.create(
+                InventoryItem(
+                    sku="SKU-TAX",
+                    name="Phụ tùng báo cáo",
+                    quantity=5,
+                    purchase_price=10_000,
+                    sale_price=12_000,
+                )
+            )
+            sales = SQLiteSalesRepository(database_path)
+            sale_id = sales.create_sale(
+                [SaleLineRequest("SKU-TAX", quantity=2, unit_price_vnd=12_000)],
+                customer_id=None,
+                idempotency_key="sale-tax-report",
+                payment_method="bank_transfer",
+            )
+            sales.update_sale(
+                sale_id,
+                [SaleLineRequest("SKU-TAX", quantity=2, unit_price_vnd=12_000)],
+                customer_id=None,
+                payment_method="bank_transfer",
+                sale_date=date(2024, 5, 15),
+            )
+
+            report = dashboard._build_tax_report_workbook(sales, 2024)
+            sheet = load_workbook(BytesIO(report), data_only=True)["S1a"]
+
+            self.assertEqual(sheet["A7"].value, "Kỳ kê khai: Năm 2024")
+            self.assertEqual(sheet["D9"].value, "Hình thức thanh toán")
+            self.assertEqual(sheet["A11"].value.date(), date(2024, 5, 15))
+            self.assertEqual(sheet["A11"].number_format, "dd/mm/yyyy")
+            self.assertIn("Phụ tùng báo cáo x 2", sheet["B11"].value)
+            self.assertEqual(sheet["C11"].value, 24_000)
+            self.assertEqual(sheet["D11"].value, "Chuyển khoản")
+            self.assertEqual(sheet["B18"].value, "Tổng cộng")
+            self.assertEqual(sheet["C18"].value, 24_000)
+
+    def test_tax_report_expands_for_more_than_seven_sales(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database_path = Path(directory) / "inventory.sqlite3"
+            inventory = SQLiteInventoryCache(database_path)
+            inventory.create(
+                InventoryItem(
+                    sku="SKU-TAX-MANY",
+                    name="Mặt hàng báo cáo",
+                    quantity=10,
+                    purchase_price=10_000,
+                    sale_price=12_000,
+                )
+            )
+            sales = SQLiteSalesRepository(database_path)
+            line = [SaleLineRequest("SKU-TAX-MANY", quantity=1, unit_price_vnd=12_000)]
+            for day in range(1, 9):
+                sale_id = sales.create_sale(
+                    line,
+                    customer_id=None,
+                    idempotency_key=f"sale-tax-many-{day}",
+                )
+                sales.update_sale(
+                    sale_id,
+                    line,
+                    customer_id=None,
+                    payment_method="cash",
+                    sale_date=date(2024, 5, day),
+                )
+
+            report = dashboard._build_tax_report_workbook(sales, 2024)
+            sheet = load_workbook(BytesIO(report), data_only=True)["S1a"]
+
+            self.assertEqual(
+                [sheet.cell(row, 3).value for row in range(11, 19)],
+                [12_000] * 8,
+            )
+            self.assertEqual(sheet["B19"].value, "Tổng cộng")
+            self.assertEqual(sheet["C19"].value, 96_000)
+
     def test_overview_can_select_month_for_revenue_and_profit(self) -> None:
         previous_database_path = os.environ.get("INVENTORY_SQLITE_PATH")
         with tempfile.TemporaryDirectory() as directory:
@@ -77,6 +159,16 @@ class SalesUITests(unittest.TestCase):
             try:
                 app = AppTest.from_file(str(app_path), default_timeout=30).run()
                 app.session_state["main_tabs"] = "Tổng quan"
+                app.run()
+                self.assertIn(
+                    "Năm báo cáo thuế",
+                    [element.label for element in app.number_input],
+                )
+                next(
+                    element
+                    for element in app.number_input
+                    if element.label == "Năm báo cáo thuế"
+                ).set_value(2024)
                 app.run()
                 next(
                     element

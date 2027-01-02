@@ -783,16 +783,20 @@ class SQLiteSalesRepository:
 
     def list_sales(
         self,
-        limit: int = 100,
+        limit: int | None = 100,
         payment_method: str | None = None,
         payment_status: str | None = None,
+        start: str | None = None,
+        end: str | None = None,
     ) -> list[SaleRecord]:
-        if limit <= 0:
+        if limit is not None and limit <= 0:
             raise ValueError("Giới hạn lịch sử phải lớn hơn 0.")
         if payment_method not in {None, "", "all", "cash", "bank_transfer"}:
             raise ValueError("Hình thức thanh toán không hợp lệ.")
         if payment_status not in {None, "", "all", "paid", "unpaid"}:
             raise ValueError("Trạng thái thanh toán không hợp lệ.")
+        if (start is None) != (end is None):
+            raise ValueError("Cần cung cấp cả thời điểm bắt đầu và kết thúc.")
         payment_filter = (
             ""
             if payment_method in {None, "", "all"}
@@ -803,13 +807,25 @@ class SQLiteSalesRepository:
             if payment_status in {None, "", "all"}
             else " AND s.payment_status = ?"
         )
-        params: tuple[object, ...] = (limit,)
+        date_filter = (
+            ""
+            if start is None
+            else " AND julianday(s.sold_at) >= julianday(?)"
+            " AND julianday(s.sold_at) < julianday(?)"
+        )
+        where_filter = payment_filter + status_filter + date_filter
+        params: list[object] = []
         if payment_filter and status_filter:
-            params = (payment_method, payment_status, limit)
+            params.extend((payment_method, payment_status))
         elif payment_filter:
-            params = (payment_method, limit)
+            params.append(payment_method)
         elif status_filter:
-            params = (payment_status, limit)
+            params.append(payment_status)
+        if date_filter:
+            params.extend((start, end))
+        if limit is not None:
+            params.append(limit)
+        limit_clause = "" if limit is None else " LIMIT ?"
         with self._connect() as connection:
             rows = connection.execute(
                 f"""
@@ -824,12 +840,12 @@ class SQLiteSalesRepository:
                 FROM sales AS s
                 LEFT JOIN customers AS c ON c.customer_id = s.customer_id
                 LEFT JOIN sale_lines AS sl ON sl.sale_id = s.sale_id
-                WHERE s.status = 'completed'{payment_filter}{status_filter}
+                WHERE s.status = 'completed'{where_filter}
                 GROUP BY s.sale_id
                 ORDER BY julianday(s.sold_at) DESC, s.sale_id DESC
-                LIMIT ?
+                {limit_clause}
                 """,
-                params,
+                tuple(params),
             ).fetchall()
         return [
             SaleRecord(

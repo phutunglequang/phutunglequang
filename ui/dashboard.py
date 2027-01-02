@@ -4,12 +4,15 @@ import calendar
 import shutil
 import subprocess
 import threading
+from copy import copy
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from io import BytesIO
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import streamlit as st
+from openpyxl import load_workbook
 
 from config import PROJECT_ROOT
 from inventory import SQLiteInventoryCache
@@ -193,29 +196,104 @@ def _day_bounds(selected_day: date) -> tuple[str, str]:
     )
 
 
+def _year_bounds(selected_year: int) -> tuple[str, str]:
+    local_timezone = ZoneInfo(TIMEZONE_NAME)
+    year_start = datetime(selected_year, 1, 1, tzinfo=local_timezone)
+    next_year_start = datetime(selected_year + 1, 1, 1, tzinfo=local_timezone)
+    return (
+        year_start.astimezone(timezone.utc).isoformat(timespec="seconds"),
+        next_year_start.astimezone(timezone.utc).isoformat(timespec="seconds"),
+    )
+
+
+def _build_tax_report_workbook(
+    sales: SQLiteSalesRepository,
+    selected_year: int,
+    template_path: Path = PROJECT_ROOT / "docs" / "SO_SACH_THEO_TT_152.xlsx",
+) -> bytes:
+    start, end = _year_bounds(selected_year)
+    records = sales.list_sales(limit=None, start=start, end=end)
+    workbook = load_workbook(template_path)
+    sheet = workbook["S1a"]
+
+    for merged_range in ("A5:C5", "A6:C6", "A7:C7"):
+        sheet.unmerge_cells(merged_range)
+        sheet.merge_cells(merged_range.replace(":C", ":D"))
+    sheet["A7"] = f"Kỳ kê khai: Năm {selected_year}"
+    sheet["D9"] = "Hình thức thanh toán"
+    sheet["D10"] = "D"
+    sheet.column_dimensions["D"].width = 24
+
+    first_data_row = 11
+    template_data_rows = 7
+    additional_rows = max(0, len(records) - template_data_rows)
+    if additional_rows:
+        sheet.insert_rows(18, additional_rows)
+    total_row = 18 + additional_rows
+    for row in range(9, total_row + 1):
+        sheet.cell(row, 4)._style = copy(sheet.cell(row, 3)._style)
+    for row in range(18, total_row):
+        for column in range(1, 4):
+            sheet.cell(row, column)._style = copy(sheet.cell(17, column)._style)
+        sheet.cell(row, 4)._style = copy(sheet.cell(17, 3)._style)
+        sheet.row_dimensions[row].height = sheet.row_dimensions[17].height
+
+    for row, sale in enumerate(records, start=first_data_row):
+        sold_at = datetime.fromisoformat(sale.sold_at).astimezone(
+            ZoneInfo(TIMEZONE_NAME)
+        )
+        lines = sales.sale_lines(sale.sale_id)
+        details = "; ".join(f"{line.name} x {line.quantity}" for line in lines)
+        sheet.cell(row, 1, sold_at.date())
+        sheet.cell(row, 1).number_format = "dd/mm/yyyy"
+        sheet.cell(row, 2, f"Bán hàng: {details}" if details else "Bán hàng")
+        sheet.cell(row, 3, sale.total_vnd)
+        sheet.cell(row, 3).number_format = "#,##0"
+        sheet.cell(
+            row,
+            4,
+            "Tiền mặt" if sale.payment_method == "cash" else "Chuyển khoản",
+        )
+    sheet.cell(total_row, 2, "Tổng cộng")
+    sheet.cell(total_row, 3, sum(sale.total_vnd for sale in records))
+    sheet.cell(total_row, 3).number_format = "#,##0"
+    sheet.print_area = f"A1:D{sheet.max_row}"
+    sheet.page_setup.orientation = "landscape"
+    sheet.page_setup.fitToWidth = 1
+    sheet.page_setup.fitToHeight = 0
+    sheet.sheet_properties.pageSetUpPr.fitToPage = True
+
+    output = BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
 def _render_store_dashboard(sales: SQLiteSalesRepository) -> bool:
     inventory = SQLiteInventoryCache(sales.path)
     local_now = datetime.now(ZoneInfo(TIMEZONE_NAME))
-    selected_date = st.date_input(
-        "Tháng báo cáo",
-        value=local_now.date(),
-        max_value=local_now.date(),
-        format="DD/MM/YYYY",
-        key="dashboard_month",
-    )
+    report_date_column, payment_filter_column = st.columns(2)
+    with report_date_column:
+        selected_date = st.date_input(
+            "Tháng báo cáo",
+            value=local_now.date(),
+            max_value=local_now.date(),
+            format="DD/MM/YYYY",
+            key="dashboard_month",
+        )
     month_start, next_month_start = _month_bounds(selected_date)
     st.subheader(f"{DASHBOARD_HEADING} · {selected_date.strftime('%m/%Y')}")
     st.caption("Chọn một ngày trong tháng cần xem; báo cáo sẽ tính toàn bộ tháng đó.")
-    payment_filter = st.selectbox(
-        "Hình thức thanh toán",
-        ["all", "cash", "bank_transfer"],
-        format_func=lambda value: {
-            "all": "Tất cả",
-            "cash": "Tiền mặt",
-            "bank_transfer": "Chuyển khoản",
-        }[value],
-        key="dashboard_payment_filter",
-    )
+    with payment_filter_column:
+        payment_filter = st.selectbox(
+            "Hình thức thanh toán",
+            ["all", "cash", "bank_transfer"],
+            format_func=lambda value: {
+                "all": "Tất cả",
+                "cash": "Tiền mặt",
+                "bank_transfer": "Chuyển khoản",
+            }[value],
+            key="dashboard_payment_filter",
+        )
     revenue, profit = sales.monthly_totals(
         month_start,
         next_month_start,
@@ -272,5 +350,26 @@ def _render_store_dashboard(sales: SQLiteSalesRepository) -> bool:
     ]
     st.caption(f"Doanh thu theo ngày trong tháng {selected_date.strftime('%m/%Y')}")
     st.line_chart(chart_data, x="Ngày", y="Doanh thu", height=180)
+    st.divider()
+    st.subheader("Báo cáo thuế")
+    tax_year = st.number_input(
+        "Năm báo cáo thuế",
+        min_value=2000,
+        max_value=local_now.year,
+        value=local_now.year,
+        step=1,
+        key="dashboard_tax_year",
+    )
+    st.caption(
+        "Xuất sổ chi tiết doanh thu theo mẫu S1a; báo cáo gồm các đơn hàng "
+        "hoàn tất trong năm đã chọn."
+    )
+    st.download_button(
+        "Tải báo cáo thuế Excel",
+        data=lambda: _build_tax_report_workbook(sales, int(tax_year)),
+        file_name=f"bao_cao_thue_S1a_{tax_year}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key="download_tax_report",
+    )
     _render_backup_section()
     return show_profit

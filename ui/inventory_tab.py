@@ -18,6 +18,9 @@ from ui.common import (
 from ui.constants import SEARCH_PAGE_SIZE
 from ui.sales_entry import _add_sale_cart_item, _render_provisional_invoice
 
+_SEARCH_PAGE_SIZE_OPTIONS = (str(SEARCH_PAGE_SIZE), "50", "100", "200", "Tất cả")
+
+
 def _save_item(
     item: InventoryItem,
     is_new: bool,
@@ -153,6 +156,10 @@ def _category_label(item: InventoryItem) -> str:
 
 def _category_filter_options(matches: list[tuple[InventoryItem, float]]) -> list[str]:
     categories = {_category_label(item) for item, _ in matches}
+    return _sort_category_labels(categories)
+
+
+def _sort_category_labels(categories: set[str]) -> list[str]:
     return sorted(
         categories,
         key=lambda label: (label == _UNCATEGORIZED_LABEL, label.casefold(), label),
@@ -346,24 +353,27 @@ def _render_inventory_tab(
         unsafe_allow_html=True,
     )
     with st.container(key="inventory_search_panel", width="stretch"):
-        st.markdown("**Tìm mặt hàng**")
-        query = st.text_input(
-            "Tìm mặt hàng",
-            placeholder="Mã hàng, tên, nơi nhập hoặc nhà sản xuất...",
-            help="Tìm gần đúng trong dữ liệu SQLite local. Có thể bỏ trống và bật xem toàn bộ kho.",
-            key="inventory_query",
-            label_visibility="collapsed",
-        )
-        show_all = st.checkbox(
-            "Xem toàn bộ kho",
-            help=f"Hiển thị danh sách tất cả mã hàng, mỗi trang tối đa {SEARCH_PAGE_SIZE} mã.",
-            key="show_all_inventory",
-        )
-
-        page_size = SEARCH_PAGE_SIZE
-        base_matches = _search_inventory(database, query, show_all)
+        st.subheader("Tìm hàng")
+        search_col, category_col, page_size_col = st.columns([2, 1, 1])
+        with search_col:
+            query = st.text_input(
+                "Hàng hóa",
+                placeholder="Mã hàng, tên, nơi nhập hoặc nhà sản xuất...",
+                help="Tìm gần đúng trong dữ liệu SQLite local. Có thể bỏ trống và bật xem toàn bộ kho.",
+                key="inventory_query",
+            )
+            show_all = st.checkbox(
+                "Xem toàn bộ kho",
+                help="Bật để duyệt danh sách toàn kho khi không nhập từ khóa.",
+                key="show_all_inventory",
+            )
         search_scope = (query.strip(), show_all)
-        category_options = _category_filter_options(base_matches)
+        category_options = _sort_category_labels(
+            {
+                category.strip() or _UNCATEGORIZED_LABEL
+                for category in database.list_categories()
+            }
+        )
         if st.session_state.get("results_search_scope") != search_scope:
             st.session_state["results_search_scope"] = search_scope
             st.session_state["results_category_filter"] = []
@@ -375,20 +385,43 @@ def _render_inventory_tab(
                 if category in category_options
             ]
 
-        selected_categories: list[str] = []
-        if base_matches:
+        with category_col:
             selected_categories = st.multiselect(
-                "Lọc theo danh mục",
+                "Danh mục",
                 options=category_options,
                 placeholder="Tất cả danh mục",
                 key="results_category_filter",
+                disabled=not category_options,
             )
+        with page_size_col:
+            page_size_option = st.selectbox(
+                "Số dòng / trang",
+                _SEARCH_PAGE_SIZE_OPTIONS,
+                key="results_page_size",
+            )
+
+        if query.strip():
+            base_matches = database.search(query)
+        elif show_all or selected_categories:
+            base_matches = database.search("")
+        else:
+            base_matches = []
 
         all_matches = _filter_inventory_matches(base_matches, selected_categories)
         base_total = len(base_matches)
         total = len(all_matches)
+        page_size = (
+            max(total, 1)
+            if page_size_option == "Tất cả"
+            else int(page_size_option)
+        )
         pages = max(1, (total + page_size - 1) // page_size)
-        results_filter = (query.strip(), show_all, tuple(selected_categories))
+        results_filter = (
+            query.strip(),
+            show_all,
+            tuple(selected_categories),
+            page_size_option,
+        )
         if st.session_state.get("results_filter") != results_filter:
             st.session_state["results_filter"] = results_filter
             st.session_state["results_page"] = 1
@@ -421,13 +454,16 @@ def _render_inventory_tab(
             if selected_categories
             else ""
         )
-        if show_all:
+        if show_all or (selected_categories and not query.strip()):
             st.caption(
-                f"Tổng kho: {total:,} mã hàng{filter_suffix} · Trang {int(page)}/{pages} · {SEARCH_PAGE_SIZE} mã/trang."
+                f"Tổng kho: {total:,} mã hàng{filter_suffix} · Trang "
+                f"{int(page)}/{pages} · {page_size_option} mã/trang."
             )
         elif query.strip():
             st.caption(
-                f"Tìm thấy {total:,} mặt hàng phù hợp với “{query}”{filter_suffix} · Trang {int(page)}/{pages}."
+                f"Tìm thấy {total:,} mặt hàng phù hợp với “{query}”"
+                f"{filter_suffix} · Trang {int(page)}/{pages} · "
+                f"{page_size_option} mã/trang."
             )
 
         if page_matches:
